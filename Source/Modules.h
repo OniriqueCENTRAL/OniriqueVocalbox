@@ -47,10 +47,10 @@ inline const Info& info (int type)
         { "EQ",       "PARAMETRIC EQ",    "8 bandes, mode dynamique, écoute",          1, oversampled, ids::peqPower },
         { "ANALOG",   "EQ ANALOG",        "Couleur de console : LOW, MUD, HI, AIR",    1, oversampled, ids::eqOn },
         { "SAT",      "SATURATION LAB",   "Tube, analog, tape, transformer",      1, oversampled, ids::satOn },
-        { "1176",     "1176 FET",         "Compresseur FET, attaque rapide",           2, oversampled, ids::fetOn },
-        { "LA-2A",    "LA-2A OPTO",       "Nivellement optique, doux",                 2, oversampled, ids::optoOn },
+        { "F76",      "F76 FET",          "Compresseur FET, attaque rapide",           2, oversampled, ids::fetOn },
+        { "L2A",      "L2A OPTO",         "Nivellement optique, doux",                 2, oversampled, ids::optoOn },
         { "MULTI",    "MULTIBAND",        "Quatre bandes optiques",                    2, oversampled, ids::mbOn },
-        { "PARALLEL", "PARALLEL",         "1176 écrasé remis dans la voix",            2, oversampled, ids::parOn },
+        { "PARALLEL", "PARALLEL",         "F76 écrasé remis dans la voix",            2, oversampled, ids::parOn },
         { "DOUBLER",  "DOUBLER",          "Une vraie double voix",                     3, host,        ids::doublerOn },
         { "CHORUS",   "CHORUS",           "Voix qui ondule, plus large",               3, host,        ids::chorusOn },
         { "FLANGER",  "FLANGER",          "Le souffle d'un avion qui passe",           3, host,        ids::flangerOn },
@@ -132,6 +132,17 @@ inline bool valid (int c) noexcept { return c > 0 && c <= numTypes * kInstances;
 // chaîne qui l'a encore (pas la place de le séparer) le garde et l'entend comme avant
 inline bool inCreative (int type) noexcept { return type == doubler || type == chorus || type == flanger || type == phone; }
 inline bool inPicker (int type) noexcept { return type != creative; }
+
+/*  Un module lu par son nom dans une chaîne enregistrée (bibliothèque CHAÎNES, MON PROFIL, cerveau d'AUTO MIX, retours
+    ONR Neural Learning) : le nom d'aujourd'hui, ou celui d'avant le 22/11/2026 (« 1176 FET » est devenu F76 FET,
+    « LA-2A OPTO » L2A OPTO). -1 : inconnu. */
+inline int typeFromName (const juce::String& n)
+{
+    for (int t = 0; t < numTypes; ++t) if (n.equalsIgnoreCase (info (t).name)) return t;
+    if (n.equalsIgnoreCase ("1176 FET") || n.equalsIgnoreCase ("1176")) return fet;
+    if (n.equalsIgnoreCase ("LA-2A OPTO") || n.equalsIgnoreCase ("LA-2A") || n.equalsIgnoreCase ("LA2A")) return opto;
+    return -1;
+}
 
 using Chain = std::array<int, kSlots>;
 

@@ -759,7 +759,7 @@ Hints parseHints (const juce::String& text)
     bool askedPre = false, askedComp = false, askedColour = false, askedSat = false;
     if (has ({ "preampli", "preamp", "neve", "1073", "console" })) { h.preamp = juce::jmax (h.preamp, 0.5f); h.preampMic = true; askedPre = true; note ("préampli"); }
     if (has ({ "cl1b", "tubetech", "tube-tech" })) { h.peakComp = 1; askedComp = true; note ("CL1B"); }
-    if (has ({ "1176", "fet" })) { h.peakComp = 0; askedComp = true; note ("1176"); }
+    if (has ({ "1176", "f76", "fet" })) { h.peakComp = 0; askedComp = true; note ("F76"); }   // « 1176 » reste compris
     if (has ({ "punchy", "agressif", "agressive", "nerveux", "nerveuse", "percutant", "percutante" })) { h.fast = true; note ("compression rapide"); }
     if (has ({ "rap", "hip hop", "hiphop", "drill", "trap", "rap fr", "boom bap" })) { h.rapStyle = true; h.comp += 0.5f; h.bright += 0.3f; h.air += 0.2f; if (h.reverb < 0) h.reverb = 0.12f; note ("rap"); }
     if (has ({ "rnb", "r&b", "r b", "soul", "neo soul" })) { h.warm += 0.4f; h.air += 0.3f; h.comp += 0.2f; h.reverb = juce::jmax (h.reverb, 0.3f); h.doubler += 0.3f; note ("R&B"); }
@@ -1343,9 +1343,9 @@ Plan buildPlan (const Profile& src, const Profile& tgtIn, const Hints& hIn)
         put (opto, ids::laGain, juce::jlimit (-12.0f, 30.0f, 0.8f * grOpto));
         plan.modules.push_back (tag (opto));
         rep.add (u8 ("Dynamique ") + juce::String (srcDr, 1) + u8 (" dB → ") + juce::String (tgtDr, 1) + u8 (" dB : ")
-                 + (useCl1b ? u8 ("CL1B (≈ −") : (fetBlue ? u8 ("1176 BLUE (≈ −") : u8 ("1176 BLACK (≈ −"))) + juce::String (juce::roundToInt (grFet))
+                 + (useCl1b ? u8 ("CL1B (≈ −") : (fetBlue ? u8 ("F76 BLUE (≈ −") : u8 ("F76 BLACK (≈ −"))) + juce::String (juce::roundToInt (grFet))
                  + u8 (" dB sur les crêtes") + (fast > 0.5f ? u8 (", attaque et relâchement rapides du rap moderne") : juce::String())
-                 + u8 (") puis LA-2A (≈ −") + juce::String (juce::roundToInt (grOpto)) + " dB)");
+                 + u8 (") puis L2A (≈ −") + juce::String (juce::roundToInt (grOpto)) + " dB)");
     }
 
     // ---- 6. MULTIBAND : chaque zone de la voix tenue à part, 4 à 5 dB de réduction ; ses gains finissent de la façonner.

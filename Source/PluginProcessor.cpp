@@ -605,8 +605,7 @@ bool OniriqueVocalBoxAudioProcessor::loadCommunityChain (const juce::var& c)
     size_t n = 0;
     for (const auto& m : *list)
     {
-        int type = -1;
-        for (int t = 0; t < modules::numTypes; ++t) if (m["type"].toString().equalsIgnoreCase (modules::info (t).name)) type = t;
+        const int type = modules::typeFromName (m["type"].toString());   // les anciens noms (1176 FET, LA-2A OPTO) aussi
         const int k = juce::jlimit (0, kInstances - 1, (int) m.getProperty ("instance", 0));
         if (type < 0 || n >= chainNow.size()) continue;
         const int code = modules::code (type, k);

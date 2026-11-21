@@ -627,8 +627,7 @@ void StartScreen::applyChain (const juce::var& c)
                              + (c.hasProperty ("installs") ? utf8 (" (") + c["installs"].toString() + utf8 (" postes)") : juce::String());
     for (const auto& m : *list)
     {
-        int type = -1;
-        for (int t = 0; t < modules::numTypes; ++t) if (m["type"].toString().equalsIgnoreCase (modules::info (t).name)) type = t;
+        const int type = modules::typeFromName (m["type"].toString());   // les anciens noms (1176 FET, LA-2A OPTO) aussi
         if (type < 0) continue;
         mix::Setting s;
         s.type = type;

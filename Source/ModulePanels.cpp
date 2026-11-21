@@ -491,7 +491,7 @@ private:
     juce::String shortName (juce::String n) const
     {
         for (const auto* w : { "Parallel Compression ", "Parallel ", "Multiband ", "Reverb ", "Delay ", "Chorus ", "Flanger ", "Gate ",
-                               "Resonance ", "Saturation ", "De-Ess ", "Phone ", "Doubler ", "LA-2A ", "1176 " })
+                               "Resonance ", "Saturation ", "De-Ess ", "Phone ", "Doubler ", "L2A ", "F76 ", "LA-2A ", "1176 " })
             if (n.startsWith (w)) { n = n.fromFirstOccurrenceOf (w, false, false); break; }
         if (inst > 0) n = n.upToLastOccurrenceOf (" ", false, false);
         return n.toUpperCase();

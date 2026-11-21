@@ -394,9 +394,9 @@ inline void addParams (std::vector<std::unique_ptr<juce::RangedAudioParameter>>&
         Attr().withLabel ("%").withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v)) + " %"; })));
     if (k == 0) p.push_back (mkParam<AudioParameterBool> (k, ParameterID { ids::compOn, 1 }, "Compression On", false));
     if (k == 0) p.push_back (mkParam<AudioParameterChoice> (k, 
-        ParameterID { ids::compMode, 1 }, "Compression Mode", StringArray { "1176", "LA-2A", "Duo" }, 0));
+        ParameterID { ids::compMode, 1 }, "Compression Mode", StringArray { "F76", "L2A", "Duo" }, 0));
     if (k == 0) p.push_back (mkParam<AudioParameterChoice> (k, 
-        ParameterID { ids::compOrder, 1 }, "Compression Order", StringArray { "1176 > LA-2A", "LA-2A > 1176" }, 0));
+        ParameterID { ids::compOrder, 1 }, "Compression Order", StringArray { "F76 > L2A", "L2A > F76" }, 0));
 
     auto timeText = [] (float s)
     {
@@ -404,21 +404,21 @@ inline void addParams (std::vector<std::unique_ptr<juce::RangedAudioParameter>>&
                           : (s < 1.0f ? String (juce::roundToInt (s * 1000.0f)) + " ms" : String (s, 2) + " s");
     };
     p.push_back (mkParam<AudioParameterFloat> (k, 
-        ParameterID { ids::fetIn, 1 }, "1176 Input", NormalisableRange<float> (-12.0f, 36.0f, 0.1f), 0.0f,
+        ParameterID { ids::fetIn, 1 }, "F76 Input", NormalisableRange<float> (-12.0f, 36.0f, 0.1f), 0.0f,
         Attr().withLabel ("dB").withStringFromValueFunction (dbText)));
     p.push_back (mkParam<AudioParameterFloat> (k, 
-        ParameterID { ids::fetOut, 1 }, "1176 Output", NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f,
+        ParameterID { ids::fetOut, 1 }, "F76 Output", NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f,
         Attr().withLabel ("dB").withStringFromValueFunction (dbText)));
     p.push_back (mkParam<AudioParameterFloat> (k, 
-        ParameterID { ids::fetAttack, 1 }, "1176 Attack", NormalisableRange<float> (1.0f, 7.0f, 0.01f), 3.0f,
+        ParameterID { ids::fetAttack, 1 }, "F76 Attack", NormalisableRange<float> (1.0f, 7.0f, 0.01f), 3.0f,
         Attr().withStringFromValueFunction ([timeText] (float v, int)
         { return timeText (800.0e-6f * std::pow (20.0f / 800.0f, (v - 1.0f) / 6.0f)); })));
     p.push_back (mkParam<AudioParameterFloat> (k, 
-        ParameterID { ids::fetRelease, 1 }, "1176 Release", NormalisableRange<float> (1.0f, 7.0f, 0.01f), 5.0f,
+        ParameterID { ids::fetRelease, 1 }, "F76 Release", NormalisableRange<float> (1.0f, 7.0f, 0.01f), 5.0f,
         Attr().withStringFromValueFunction ([timeText] (float v, int)
         { return timeText (1.1f * std::pow (0.05f / 1.1f, (v - 1.0f) / 6.0f)); })));
     p.push_back (mkParam<AudioParameterChoice> (k, 
-        ParameterID { ids::fetRatio, 1 }, "1176 Ratio", StringArray { "4", "8", "12", "20", "All" }, 0));
+        ParameterID { ids::fetRatio, 1 }, "F76 Ratio", StringArray { "4", "8", "12", "20", "All" }, 0));
 
     // compression parallèle : AUTO = réglage d'usine (1176 ALL, INPUT +16 dB, attaque ~37 us, relâchement ~65 ms) ;
     // AUTO coupé, ces trois réglages reprennent la main. Leurs valeurs par défaut sont exactement celles d'AUTO.
@@ -436,13 +436,13 @@ inline void addParams (std::vector<std::unique_ptr<juce::RangedAudioParameter>>&
         { return timeText (1.1f * std::pow (0.05f / 1.1f, (v - 1.0f) / 6.0f)); })));
 
     p.push_back (mkParam<AudioParameterFloat> (k, 
-        ParameterID { ids::laGain, 1 }, "LA-2A Gain", NormalisableRange<float> (-12.0f, 30.0f, 0.1f), 0.0f,
+        ParameterID { ids::laGain, 1 }, "L2A Gain", NormalisableRange<float> (-12.0f, 30.0f, 0.1f), 0.0f,
         Attr().withLabel ("dB").withStringFromValueFunction (dbText)));
     p.push_back (mkParam<AudioParameterFloat> (k, 
-        ParameterID { ids::laPeak, 1 }, "LA-2A Peak Reduction", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 40.0f,
+        ParameterID { ids::laPeak, 1 }, "L2A Peak Reduction", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 40.0f,
         Attr().withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v)); })));
     p.push_back (mkParam<AudioParameterChoice> (k, 
-        ParameterID { ids::laLimit, 1 }, "LA-2A Mode", StringArray { "Compress", "Limit" }, 0));
+        ParameterID { ids::laLimit, 1 }, "L2A Mode", StringArray { "Compress", "Limit" }, 0));
 
     // ---- MULTIBAND : opto 4 bandes (coupé par défaut)
     p.push_back (mkParam<AudioParameterBool> (k, ParameterID { ids::mbOn, 1 }, "Multiband On", false));
@@ -670,8 +670,8 @@ inline void addParams (std::vector<std::unique_ptr<juce::RangedAudioParameter>>&
     //      convertis au chargement) et réglages de la SATURATION ajoutés (neutres par défaut : le son ne change pas)
     p.push_back (mkParam<AudioParameterBool> (k, ParameterID { ids::nsOn, 1 }, "Noise Suppressor On", false));
     p.push_back (mkParam<AudioParameterBool> (k, ParameterID { ids::plosOn, 1 }, "Plosives On", false));
-    p.push_back (mkParam<AudioParameterBool> (k, ParameterID { ids::fetOn, 1 }, "1176 On", k == 0 && uiDemo()));
-    p.push_back (mkParam<AudioParameterBool> (k, ParameterID { ids::optoOn, 1 }, "LA-2A On", k == 0 && uiDemo()));
+    p.push_back (mkParam<AudioParameterBool> (k, ParameterID { ids::fetOn, 1 }, "F76 On", k == 0 && uiDemo()));
+    p.push_back (mkParam<AudioParameterBool> (k, ParameterID { ids::optoOn, 1 }, "L2A On", k == 0 && uiDemo()));
     p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::satMix, 1 }, "Saturation Mix",
         NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f, Attr().withLabel ("%").withStringFromValueFunction (pctText)));
     p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::satOutput, 1 }, "Saturation Output",
@@ -789,7 +789,7 @@ inline void addParams (std::vector<std::unique_ptr<juce::RangedAudioParameter>>&
     }
 
     // ---- 1176 : la version de l'appareil, ajoutée à la fin (BLACK par défaut : les projets d'avant gardent leur son)
-    p.push_back (mkParam<AudioParameterChoice> (k, ParameterID { ids::fetRev, 1 }, "1176 Revision", StringArray { "BLACK", "BLUE" }, 0));
+    p.push_back (mkParam<AudioParameterChoice> (k, ParameterID { ids::fetRev, 1 }, "F76 Revision", StringArray { "BLACK", "BLUE" }, 0));
 
     // ---- les macros, le rôle de la voix et sa place dans le panoramique (réglages généraux : un seul exemplaire)
     if (k == 0)

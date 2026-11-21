@@ -3858,8 +3858,7 @@ private:
                         h.official = (bool) c.getProperty ("official", false);
                         if (auto* ms = c["modules"].getArray())
                             for (const auto& m : *ms)
-                                for (int t = 0; t < modules::numTypes; ++t)
-                                    if (m["type"].toString().equalsIgnoreCase (modules::info (t).name) && (bool) m.getProperty ("on", true)) { h.types.push_back (t); break; }
+                                if (const int t = modules::typeFromName (m["type"].toString()); t >= 0 && (bool) m.getProperty ("on", true)) h.types.push_back (t);
                         h.chain = c;
                         if (! h.types.empty()) safe->results.push_back (h);
                     }
@@ -4331,7 +4330,7 @@ static std::unique_ptr<ModulePanel> buildModulePanel (OniriqueVocalBoxAudioProce
     {
         case modules::fet:
         {
-            auto f = std::make_unique<FacePanel> (p, code, "1176", "FET LIMITING AMPLIFIER", T { "GR", "+8", "+4", "OFF" });
+            auto f = std::make_unique<FacePanel> (p, code, "F76", "FET LIMITING AMPLIFIER", T { "GR", "+8", "+4", "OFF" });
             f->knobs = { &f->knob (ids::fetIn, "INPUT"), &f->knob (ids::fetOut, "OUTPUT"), &f->knob (ids::fetAttack, "ATTACK"), &f->knob (ids::fetRelease, "RELEASE") };
             auto& ratio = f->tabs (ids::fetRatio, T { "4", "8", "12", "20", "ALL" });
             f->addRowFirst ("RATIO", ratio);
@@ -4349,7 +4348,7 @@ static std::unique_ptr<ModulePanel> buildModulePanel (OniriqueVocalBoxAudioProce
         }
         case modules::opto:
         {
-            auto f = std::make_unique<FacePanel> (p, code, "LA-2A", "OPTICAL LEVELING AMPLIFIER", T { "GAIN RED", "+10", "+4" });
+            auto f = std::make_unique<FacePanel> (p, code, "L2A", "OPTICAL LEVELING AMPLIFIER", T { "GAIN RED", "+10", "+4" });
             f->knobs = { &f->knob (ids::laGain, "GAIN"), &f->knob (ids::laPeak, "PEAK REDUCTION") };
             f->cols = 2;
             f->maxKnob = 300.0f;
@@ -4365,7 +4364,7 @@ static std::unique_ptr<ModulePanel> buildModulePanel (OniriqueVocalBoxAudioProce
         }
         case modules::parallel:
         {
-            auto f = std::make_unique<FacePanel> (p, code, "PARALLEL", utf8 ("1176 ÉCRASÉ REMIS DANS LA VOIX"), T { "GR", "+8", "+4", "OFF" });
+            auto f = std::make_unique<FacePanel> (p, code, "PARALLEL", utf8 ("F76 ÉCRASÉ REMIS DANS LA VOIX"), T { "GR", "+8", "+4", "OFF" });
             f->knobs = { &f->knob (ids::parAmount, "AMOUNT"), &f->knob (ids::parThresh, "THRESHOLD"), &f->knob (ids::parAttack, "ATTACK"),
                          &f->knob (ids::parRelease, "RELEASE"), &f->knob (ids::parDeessAmt, "DE-ESS"), &f->knob (ids::parDeessFreq, "DE-ESS FREQ") };
             f->cols = 3;
