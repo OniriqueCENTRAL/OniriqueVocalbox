@@ -40,7 +40,7 @@ endif()
 
 juce_add_plugin(OniriqueVocalBox
     COMPANY_NAME                Onirique
-    PLUGIN_MANUFACTURER_CODE    Onir
+    PLUGIN_MANUFACTURER_CODE    Onrq
     PLUGIN_CODE                 Ovbx
     FORMATS                     ${ONIRIQUE_FORMATS}
     AU_MAIN_TYPE                kAudioUnitType_Effect
