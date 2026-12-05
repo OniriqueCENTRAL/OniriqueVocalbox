@@ -146,8 +146,8 @@ namespace ids
     inline constexpr const char* satAir    = "satAir";
     inline constexpr const char* satBias   = "satBias";
     inline constexpr const char* satDynamics = "satDynamics";
-    // DE-ESSER : les sons traités (S, T, CH, F) et CLARITY
-    inline constexpr const char* deessS = "deessS", *deessT = "deessT", *deessCH = "deessCH", *deessF = "deessF", *deessClarity = "deessClarity";
+    // DE-ESSER : les sons traités (S, T, CH, F, K) et CLARITY
+    inline constexpr const char* deessS = "deessS", *deessT = "deessT", *deessCH = "deessCH", *deessF = "deessF", *deessK = "deessK", *deessClarity = "deessClarity";
     // PREAMP (l'étage préampli du N73, sans son EQ, plus lisse) et CL1B (la cellule optique et la lampe de l'OptoBox)
     inline constexpr const char* preampOn = "preampOn", *preampMic = "preampMic", *preampGain = "preampGain", *preampOutput = "preampOutput";
     inline constexpr const char* cl1bOn = "cl1bOn", *cl1bThreshold = "cl1bThreshold", *cl1bRatio = "cl1bRatio", *cl1bAttack = "cl1bAttack",
@@ -691,6 +691,7 @@ inline void addParams (std::vector<std::unique_ptr<juce::RangedAudioParameter>>&
     p.push_back (mkParam<AudioParameterBool> (k, ParameterID { ids::deessT, 1 }, "De-Ess T", false));
     p.push_back (mkParam<AudioParameterBool> (k, ParameterID { ids::deessCH, 1 }, "De-Ess CH", false));
     p.push_back (mkParam<AudioParameterBool> (k, ParameterID { ids::deessF, 1 }, "De-Ess F", false));
+    p.push_back (mkParam<AudioParameterBool> (k, ParameterID { ids::deessK, 1 }, "De-Ess K", false));
     p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::deessClarity, 1 }, "De-Ess Clarity",
         NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f, Attr().withLabel ("%").withStringFromValueFunction (pctText)));
 

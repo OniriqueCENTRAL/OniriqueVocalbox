@@ -112,18 +112,29 @@ void drawSpectrum (juce::Graphics& g, const std::vector<juce::Point<float>>& in,
 }
 
 // les dernières colonnes de l'oscilloscope d'un module (la plus ancienne à gauche)
-void readScope (const ModuleScope& s, std::vector<float>& in, std::vector<float>& out, std::vector<float>* gr = nullptr)
+void readScope (const ModuleScope& s, std::vector<float>& in, std::vector<float>& out, std::vector<float>* gr = nullptr, std::vector<int>* tags = nullptr)
 {
     const int n = ModuleScope::kCols, w = s.write.load (std::memory_order_acquire);
     in.resize ((size_t) n); out.resize ((size_t) n);
     if (gr != nullptr) gr->resize ((size_t) n);
+    if (tags != nullptr) tags->resize ((size_t) n);
     for (int i = 0; i < n; ++i)
     {
         const int idx = (w + i) % n;
         in[(size_t) i] = s.in[idx].load (std::memory_order_relaxed);
         out[(size_t) i] = s.out[idx].load (std::memory_order_relaxed);
         if (gr != nullptr) (*gr)[(size_t) i] = s.gr[idx].load (std::memory_order_relaxed);
+        if (tags != nullptr) (*tags)[(size_t) i] = s.tag[idx].load (std::memory_order_relaxed);
     }
+}
+
+// la forme du son (DE-ESSER) des mêmes colonnes : densités 2,5-4,5 / 4,5-9 / 9-16 kHz et puissance totale (moyennes)
+void readShape (const ModuleScope& s, std::vector<std::array<float, 4>>& shape)
+{
+    const int n = ModuleScope::kCols, w = s.write.load (std::memory_order_acquire);
+    shape.resize ((size_t) n);
+    for (int i = 0; i < n; ++i)
+        for (int j = 0; j < 4; ++j) shape[(size_t) i][(size_t) j] = s.shape[(w + i) % n][j].load (std::memory_order_relaxed);
 }
 
 //==============================================================================
@@ -227,7 +238,7 @@ public:
             vw = t.second;
             g.addTransform (t.first);
             g.setColour (juce::Colours::white.withAlpha (0.035f));
-            for (int y = 60; y <= 300; y += 60) g.drawHorizontalLine (y, 0.0f, vw);
+            if (grid) for (int y = 60; y <= 300; y += 60) g.drawHorizontalLine (y, 0.0f, vw);
             draw (g);
         }
         g.setColour (juce::Colour (255, 220, 225).withAlpha (0.10f));
@@ -283,6 +294,7 @@ protected:
     float time() const { return (float) (juce::Time::getMillisecondCounterHiRes() * 0.001); }
     float waveEnd() const { return vw - 400.0f; }   // la forme d'onde à gauche, le spectre dans les 400 de droite
     float vw = 1400.0f;
+    bool grid = true;   // les lignes de fond (la vue du DE-ESSER a sa propre grille, en dB)
     juce::Image bgCache;
     bool bgNative = false;   // le fond passé en image native (gardée par la carte graphique)
     // ne redessiner que si l'oscilloscope du module a avancé (lecture arrêtée : plus aucun dessin)
@@ -524,6 +536,242 @@ private:
     float startThr = 0.0f, startY = 0.0f, side = 1.0f;
     std::vector<float> in, out;
     MiniSpectrum specIn, specOut;
+};
+
+//==============================================================================
+// DE-ESSER : la vue d'ONIRIQUE DE-ESSER (mode AUTO). En dB (0 en haut, -72 en bas), 6,4 s d'historique : le niveau d'entrée
+// (gris clair) et de sortie, le niveau des aigus (2,5-16 kHz, trait pâle), ce qui est retiré dans la couleur du son baissé,
+// la lettre de chaque retrait au-dessus (S, T, CH, F, K) et, en bas, le compte son par son.
+class DeessViz : public Viz
+{
+public:
+    DeessViz (OniriqueVocalBoxAudioProcessor& p, int code) : processor (p), module (p.module (code)), k (modules::instanceOf (code))
+    {
+        grid = false;
+        title = utf8 ("DE-ESSER · CE QUI EST RETIRÉ, AVEC LA LETTRE DU SON");
+        for (int t = 0; t < kSounds; ++t) legend.push_back ({ soundName (t), soundColour (t) });
+    }
+
+    void tick() override
+    {
+        if (module == nullptr) return;
+        if (! scopeMoved (module))
+        {
+            // lecture arrêtée : on ne redessine que si un réglage a changé
+            const auto before = stat;
+            updateText();
+            if (stat != before) repaint();
+            return;
+        }
+        readScope (module->scope, in, out, &gr, &tags);
+        readShape (module->scope, shape);
+        red = std::max (red * 0.97f, std::abs (module->getReductionDb()));
+        groups = soundGroups();
+        updateText();
+        repaint();
+       #if ONIRIQUE_UI_TEST
+        // essais locaux : ONIRIQUE_UI_DEESSLOG=fichier : les colonnes (entrée dB, réduction, détecteur, forme) pour régler les lettres
+        if (const auto f = juce::SystemStats::getEnvironmentVariable ("ONIRIQUE_UI_DEESSLOG", {}); f.isNotEmpty())
+        {
+            juce::String txt;
+            for (size_t i = 0; i < in.size() && i < shape.size(); ++i)
+                txt << juce::String (20.0f * std::log10 (in[i] + 1.0e-7f), 2) << " " << juce::String (gr[i], 2) << " " << tags[i] << " "
+                    << juce::String ((double) shape[i][0], 5, true) << " " << juce::String ((double) shape[i][1], 5, true) << " " << juce::String ((double) shape[i][2], 5, true) << " " << juce::String ((double) shape[i][3], 5, true) << juce::newLine;
+            juce::File (f).replaceWithText (txt);
+        }
+       #endif
+    }
+
+private:
+    static constexpr int kSounds = 5;   // 0 S, 1 T, 2 CH, 3 F, 4 K (l'ordre des détecteurs du module)
+    static juce::Colour soundColour (int t)
+    {
+        switch (t)
+        {
+            case 0:  return cEmber;                       // S
+            case 1:  return juce::Colour (0xffffb35c);    // T
+            case 2:  return juce::Colour (0xffff8fbf);    // CH
+            case 4:  return juce::Colour (0xffe7d27a);    // K
+            default: return juce::Colour (0xff9fc3e6);    // F
+        }
+    }
+    static const char* soundName (int t) { static const char* n[] { "S", "T", "CH", "F", "K" }; return n[juce::jlimit (0, kSounds - 1, t)]; }
+    float get (const char* id) const { return processor.apvts.getRawParameterValue (ids::inst (id, k))->load(); }
+    bool ticked (int t) const
+    {
+        static const char* idsOf[] { ids::deessS, ids::deessT, ids::deessCH, ids::deessF, ids::deessK };
+        return get (idsOf[juce::jlimit (0, kSounds - 1, t)]) > 0.5f;
+    }
+    // l'aigu d'une colonne (2,5-16 kHz), en puissance moyenne
+    double hf (int i) const { const auto& e = shape[(size_t) i]; return (double) e[0] * 2000.0 + (double) e[1] * 4500.0 + (double) e[2] * 7000.0; }
+
+    // un souffle : une colonne dont l'aigu pèse au moins 15 % de la puissance (une voyelle : 1 à 3 %)
+    bool hissy (int i) const { const float all = shape[(size_t) i][3]; return all > 0.0f && hf (i) >= 0.15 * (double) all; }
+
+    /*  Les sons retirés : dans chaque retrait (des colonnes baissées d'au moins 0.5 dB qui se suivent), les souffles (S, T,
+        CH, F, K), une colonne sans souffle au milieu tolérée. Ce que VOCALBOX baisse dans une voyelle n'a pas de lettre. */
+    struct Group { int a, b, who; float red; };
+    std::vector<Group> soundGroups() const
+    {
+        const int n = (int) std::min ({ in.size(), gr.size(), tags.size(), shape.size() });
+        auto lowered = [this] (int i) { return tags[(size_t) i] >= 0 && gr[(size_t) i] >= 0.5f; };
+        std::vector<Group> v;
+        for (int i = 0; i < n; ++i)
+        {
+            if (! lowered (i) || ! hissy (i)) continue;
+            int j = i;
+            while (j + 1 < n && lowered (j + 1) && (hissy (j + 1) || (j + 2 < n && lowered (j + 2) && hissy (j + 2)))) ++j;
+            Group gp { i, j + 1, -1, 0.0f };
+            for (int q = i; q <= j; ++q) gp.red = std::max (gp.red, gr[(size_t) q]);
+            gp.who = soundOf (gp, n);
+            v.push_back (gp);
+            i = j;
+        }
+        return v;
+    }
+
+    /*  La lettre d'un son retiré, comme ONIRIQUE DE-ESSER : sa forme, pas le détecteur qui a agi. Seul compte le cœur (les
+        colonnes les plus baissées et les plus riches en aigu). Une attaque (une seule colonne de 25 ms, ou deux qui retombent
+        aussitôt de 6 dB) : K si elle retombe au-dessus de 9 kHz, sinon T. Un souffle qui tient : CH (plat de 2,5 à 9 kHz puis
+        il retombe), F (monte moins que le S, retombe un peu au-dessus de 9 kHz) ou S. Réglé sur les exemples nommés de Nov
+        (S, CH, F, T, K) et vérifié contre la détection d'ONIRIQUE DE-ESSER sur une vraie prise. Affichage seulement. */
+    int soundOf (const Group& gp, int n) const
+    {
+        auto d = [] (double x) { return 10.0 * std::log10 (x + 1.0e-30); };
+        double maxHf = 0.0;
+        for (int i = gp.a; i < gp.b; ++i) maxHf = std::max (maxHf, hf (i));
+        double e[3] {}, peak = 0.0;
+        int core = 0, first = -1, last = -1;
+        for (int i = gp.a; i < gp.b; ++i)
+        {
+            if (gr[(size_t) i] < 0.5f * gp.red || hf (i) < 0.25 * maxHf) continue;
+            const auto& c = shape[(size_t) i];
+            e[0] += c[0]; e[1] += c[1]; e[2] += c[2]; peak = std::max (peak, hf (i)); ++core;
+            if (first < 0) first = i;
+            last = i;
+        }
+        if (core == 0) return 0;
+        const double rise = std::max (d (e[1]), d (e[2])) - d (e[0]), fall = d (e[1]) - d (e[2]);
+        const bool attack = core == 1 || (last - first + 1 <= 2 && (last + 1 >= n || hf (last + 1) < 0.25 * peak));
+        if (attack) return fall > 4.5 ? 4 : 1;
+        if (rise < 2.5 && fall > 3.0) return 2;
+        if (rise >= 4.0 && rise < 8.5 && fall >= 0.7 && fall <= 5.0) return 3;
+        return 0;
+    }
+
+    void updateText()
+    {
+        const juce::String dot = juce::String::fromUTF8 (" · ");
+        int counts[kSounds] {};
+        for (const auto& gp : groups) if (gp.who >= 0 && gp.who < kSounds) counts[gp.who]++;
+        juce::String sum;
+        for (int t = 0; t < kSounds; ++t) sum << soundName (t) << " " << counts[t] << (t < kSounds - 1 ? "   " : "");
+        bool any = false;
+        for (int t = 0; t < kSounds; ++t) any = any || ticked (t);
+        stat = (any ? sum : juce::String ("AUCUN SON")) + dot + hz (get (ids::deessFreq)) + utf8 (" · −") + juce::String (red, 1) + " dB"
+             + (get (ids::deessClarity) > 0.5f ? dot + "CLARITY " + juce::String (juce::roundToInt (get (ids::deessClarity))) + " %" : juce::String());
+    }
+
+    void draw (juce::Graphics& g) override
+    {
+        const float x0 = 22.0f, x1 = vw - 22.0f, top = 78.0f, bottom = 322.0f;
+        auto y = [&] (float db) { return top + (bottom - top) * juce::jlimit (0.0f, 1.0f, -db / 72.0f); };
+        auto dbOfLin = [] (float a) { return 20.0f * std::log10 (a + 1.0e-7f); };
+
+        // la grille, en dB
+        for (float db : { -12.0f, -24.0f, -36.0f, -48.0f, -60.0f })
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.04f));
+            g.drawHorizontalLine (juce::roundToInt (y (db)), x0, x1);
+            g.setColour (juce::Colour (0xffbba7aa).withAlpha (0.5f));
+            g.setFont (ui::css (ui::Face::mono, 8.5f, 0.04f));
+            g.drawText (juce::String ((int) db), juce::Rectangle<float> (x1 - 34.0f, y (db) - 12.0f, 32.0f, 11.0f), juce::Justification::centredRight, false);
+        }
+        if (module == nullptr || in.empty()) return;
+
+        // les colonnes, de la plus ancienne (à gauche) à la plus récente
+        const int N = (int) in.size();
+        const float dx = (x1 - x0) / (float) N;
+        juce::Path inP, outP, hfP;
+        inP.startNewSubPath (x0, bottom);
+        outP.startNewSubPath (x0, bottom);
+        bool hfOn = false;
+        for (int i = 0; i < N; ++i)
+        {
+            const float x = x0 + dx * (float) i;
+            const float yi = y (dbOfLin (in[(size_t) i])), yo = y (dbOfLin (out[(size_t) i]));
+            inP.lineTo (x, yi); inP.lineTo (x + dx, yi);
+            outP.lineTo (x, yo); outP.lineTo (x + dx, yo);
+            if (i < (int) shape.size() && hf (i) > 1.0e-12)
+            {
+                const float yh = y ((float) (10.0 * std::log10 (hf (i))));
+                if (! hfOn) { hfP.startNewSubPath (x, yh); hfOn = true; } else hfP.lineTo (x + dx * 0.5f, yh);
+            }
+            else hfOn = false;
+        }
+        inP.lineTo (x1, bottom); inP.closeSubPath();
+        outP.lineTo (x1, bottom); outP.closeSubPath();
+        g.setColour (cBone.withAlpha (0.07f));
+        g.fillPath (inP);
+        g.setColour (cBone.withAlpha (0.20f));
+        g.fillPath (outP);
+
+        // la lettre de chaque colonne : celle de son retrait
+        std::vector<int> colWho ((size_t) N, -1);
+        for (const auto& gp : groups) for (int i = gp.a; i < gp.b && i < N; ++i) colWho[(size_t) i] = gp.who;
+
+        // ce qui est retiré : dans la couleur du son, par-dessus le niveau d'entrée, épais de la réduction (ce qui est baissé
+        // dans une voyelle : en braise sourde, sans lettre)
+        for (int i = 0; i < N && i < (int) gr.size() && i < (int) tags.size(); ++i)
+        {
+            if (tags[(size_t) i] < 0 || gr[(size_t) i] < 0.3f) continue;
+            const int t = colWho[(size_t) i];
+            const float x = x0 + dx * (float) i, yt = y (dbOfLin (in[(size_t) i]));
+            // dans le cadre : rien sous le bas du graphe (une colonne qui finit dans le silence)
+            const float h = std::min (bottom - yt, std::max (2.0f, (bottom - top) * gr[(size_t) i] / 72.0f * 2.2f));
+            if (h < 1.0f) continue;
+            g.setColour (t >= 0 ? soundColour (t).withAlpha (0.85f) : cEmber.withAlpha (0.38f));
+            g.fillRect (juce::Rectangle<float> (x, yt, dx + 0.6f, h));
+        }
+        // le niveau des aigus (2,5-16 kHz) : ce que regardent les détecteurs
+        g.setColour (cMist.withAlpha (0.55f));
+        g.strokePath (hfP, juce::PathStrokeType (1.2f));
+
+        // les lettres de ce qui est retiré, au-dessus
+        float lastRight = -1.0e9f;
+        for (const auto& gp : groups)
+        {
+            if (gp.who < 0) continue;
+            const float cx = x0 + dx * (float) (gp.a + gp.b) * 0.5f, span = dx * (float) (gp.b - gp.a);
+            const float cw = std::max (24.0f, std::min (40.0f, span));
+            const auto chip = juce::Rectangle<float> (cw, 18.0f).withCentre ({ cx, 50.0f });
+            if (chip.getX() < lastRight + 3.0f) continue;   // pas de pastilles qui se chevauchent
+            lastRight = chip.getRight();
+            const auto c = soundColour (gp.who);
+            g.setColour (c.withAlpha (0.92f));
+            g.fillRoundedRectangle (chip, chip.getHeight() * 0.35f);
+            g.setColour (juce::Colours::white.withAlpha (0.25f));
+            g.drawRoundedRectangle (chip.reduced (0.5f), chip.getHeight() * 0.35f, 1.0f);
+            g.setColour (juce::Colour (0xff120c0e));
+            g.setFont (ui::css (ui::Face::display, 11.5f, 0.02f));
+            g.drawText (soundName (gp.who), chip, juce::Justification::centred, false);
+            if (gp.red >= 1.0f && span > 30.0f)
+            {
+                g.setColour (juce::Colour (0xffbba7aa));
+                g.setFont (ui::css (ui::Face::mono, 8.5f, 0.04f));
+                g.drawText (utf8 ("−") + juce::String (gp.red, 1), juce::Rectangle<float> (60.0f, 12.0f).withCentre ({ cx, 66.0f }), juce::Justification::centred, false);
+            }
+        }
+    }
+
+    OniriqueVocalBoxAudioProcessor& processor;
+    ChainModule* module;
+    int k;
+    float red = 0.0f;
+    std::vector<float> in, out, gr;
+    std::vector<int> tags;
+    std::vector<std::array<float, 4>> shape;
+    std::vector<Group> groups;
 };
 
 //==============================================================================
@@ -4399,9 +4647,10 @@ static std::unique_ptr<ModulePanel> buildModulePanel (OniriqueVocalBoxAudioProce
         }
         case modules::deess:
         {
-            auto s = stdPanel (p, code, std::make_unique<WaveViz> (p, code));
+            auto s = stdPanel (p, code, std::make_unique<DeessViz> (p, code));
             s->knobs = { &s->knob (ids::deessFreq, "FREQ"), &s->knob (ids::deessAmt, "AMOUNT"), &s->knob (ids::deessClarity, "CLARITY") };
-            s->topRow = { &s->toggle (ids::deessS, "S"), &s->toggle (ids::deessT, "T"), &s->toggle (ids::deessCH, "CH"), &s->toggle (ids::deessF, "F") };
+            s->topRow = { &s->toggle (ids::deessS, "S"), &s->toggle (ids::deessT, "T"), &s->toggle (ids::deessCH, "CH"), &s->toggle (ids::deessF, "F"),
+                          &s->toggle (ids::deessK, "K") };
             s->note = juce::String::fromUTF8 ("COCHE LES SONS À TRAITER · CLARITY REDONNE DE L'ÉCLAT SANS LES RAMENER");
             return s;
         }

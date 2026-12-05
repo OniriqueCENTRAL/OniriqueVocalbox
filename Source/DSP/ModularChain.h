@@ -23,7 +23,19 @@ struct ModuleScope
 {
     static constexpr int kCols = 256;
     std::atomic<float> in[kCols] {}, out[kCols] {}, gr[kCols] {};   // gr : la plus forte réduction (dB) de la colonne
-    void noteReduction (float db) noexcept { grMax = std::max (grMax, std::abs (db)); }
+    // tag : ce qui a été baissé au plus fort de la colonne (DE-ESSER : 0 S, 1 T, 2 CH, 3 F), -1 si rien
+    std::atomic<int> tag[kCols] {};
+    // shape : la forme du son de la colonne (DE-ESSER), en puissance moyenne : densités (par Hz) 2,5-4,5 / 4,5-9 / 9-16 kHz
+    // et puissance totale, pour la lettre affichée et le niveau des aigus
+    std::atomic<float> shape[kCols][4] {};
+    ModuleScope() { for (auto& t : tag) t.store (-1, std::memory_order_relaxed); }
+    void noteShape (const double* e, int samples) noexcept { for (int j = 0; j < 4; ++j) shapeAcc[j] += e[j]; shapeN += samples; }
+    void noteReduction (float db, int t = -1) noexcept
+    {
+        db = std::abs (db);
+        if (db > grMax) { grMax = db; if (t >= 0) tagMax = t; }
+        else if (tagMax < 0 && t >= 0) tagMax = t;
+    }
     std::atomic<int> write { 0 };
 
     void prepare (double fs) noexcept { colLen = std::max (1, juce::roundToInt (0.025 * fs)); count = 0; pkIn = pkOut = 0.0f; }
@@ -42,7 +54,10 @@ struct ModuleScope
                 in[w].store (pkIn, std::memory_order_relaxed);
                 out[w].store (pkOut, std::memory_order_relaxed);
                 gr[w].store (grMax, std::memory_order_relaxed);
-                grMax = 0.0f;
+                tag[w].store (tagMax, std::memory_order_relaxed);
+                for (int j = 0; j < 4; ++j) { shape[w][j].store (shapeN > 0 ? (float) (shapeAcc[j] / shapeN) : 0.0f, std::memory_order_relaxed); shapeAcc[j] = 0.0; }
+                shapeN = 0;
+                grMax = 0.0f; tagMax = -1;
                 write.store ((w + 1) % kCols, std::memory_order_release);
                 count = 0; pkIn = pkOut = 0.0f;
             }
@@ -52,6 +67,9 @@ struct ModuleScope
 private:
     int colLen = 1200, count = 0;
     float pkIn = 0.0f, pkOut = 0.0f, grMax = 0.0f;
+    int tagMax = -1;
+    double shapeAcc[4] {};
+    int shapeN = 0;
 };
 
 //==============================================================================
@@ -92,7 +110,8 @@ public:
     {
         if (variableLatency) sw.setLatency (getLatencySamples());
         sw.process (ch, numCh, n, [this] (float* const* s, int nc, int q) { processEngine (s, nc, q); }, [this] { resetEngine(); });
-        scope.noteReduction (getReductionDb());
+        scope.noteReduction (getReductionDb(), reductionTag());
+        if (double e[4]; const int ns = takeShape (e)) scope.noteShape (e, ns);
         const float* dry[2] { sw.getDry (0), sw.getDry (numCh > 1 ? 1 : 0) };
         scope.push (dry, ch, numCh, n);
         if (tapIn != nullptr) { tapIn->push (dry[0], numCh > 1 ? dry[1] : nullptr, n); tapOut->push (ch[0], numCh > 1 ? ch[1] : nullptr, n); }
@@ -110,6 +129,8 @@ public:
     virtual bool isSend() const noexcept { return false; }
     virtual void processSendInto (const float* const*, float* const*, int, int) noexcept {}
     virtual float getReductionDb() const noexcept { return 0.0f; }   // pour les mètres de l'interface
+    virtual int reductionTag() const noexcept { return -1; }          // ce qui est baissé en ce moment (DE-ESSER : le son), -1 sinon
+    virtual int takeShape (double*) noexcept { return 0; }            // DE-ESSER : la forme du son depuis le dernier appel (énergies, nombre d'échantillons)
     // le mini-mètre de son carré dans la chaîne : ce qu'il retire en ce moment (dB) ; la réduction, sauf pour ceux qui la
     // mesurent autrement (RESONANCE, MULTIBAND : la bande la plus réduite ; DE-CLICK : le dernier clic retiré)
     virtual float activityDb() const noexcept { return std::abs (getReductionDb()); }
@@ -275,7 +296,8 @@ private:
 };
 
 /*  DE-ESSER : on coche ce qu'on veut traiter. S (à la fréquence réglée, 5.5 kHz d'origine), T (attaques vers 4.2 kHz), CH (vers
-    3.2 kHz), F (le souffle aigu vers 9 kHz) : un détecteur par son, en série, tous à la même dose (AMOUNT). CLARITY rend un peu
+    3.2 kHz), F (le souffle aigu vers 9 kHz), K (vers 4 kHz, comme ONIRIQUE DE-ESSER : il n'agit que sur un K, reconnu par le tri
+    des attaques, KSorter) : un détecteur par son, en série, tous à la même dose (AMOUNT). CLARITY rend un peu
     d'air et de présence après coup (étagère douce dès 3 kHz), mais se retire tant qu'un son est en train d'être traité : la
     clarté revient sans faire revenir les S. Par défaut : S seul, sans CLARITY (le son d'origine). */
 class DeEss final : public ChainModule
@@ -284,29 +306,45 @@ public:
     DeEss (juce::AudioProcessorValueTreeState& s, int k) : ChainModule (s, modules::deess, k)
     {
         freq = raw (ids::deessFreq); amt = raw (ids::deessAmt); clarity = raw (ids::deessClarity);
-        target[0] = raw (ids::deessS); target[1] = raw (ids::deessT); target[2] = raw (ids::deessCH); target[3] = raw (ids::deessF);
+        target[0] = raw (ids::deessS); target[1] = raw (ids::deessT); target[2] = raw (ids::deessCH); target[3] = raw (ids::deessF); target[4] = raw (ids::deessK);
     }
     int getLatencySamples() const noexcept override { int l = 0; for (auto& e : engines) l += e.getLatencySamples(); return l; }
     float getReductionDb() const noexcept override { float r = 0.0f; for (auto& e : engines) r = std::max (r, std::abs (e.getReductionDb())); return r; }
+    // le son baissé en ce moment : le détecteur qui retire le plus (0 S, 1 T, 2 CH, 3 F, 4 K), -1 sous 0.5 dB
+    int reductionTag() const noexcept override
+    {
+        int who = -1; float r = 0.5f;
+        for (int j = 0; j < kSounds; ++j) if (const float d = std::abs (engines[j].getReductionDb()); d > r) { r = d; who = j; }
+        return who;
+    }
 
 private:
     void prepareEngine (double rate, int factor, int) override
     {
         for (auto& e : engines) e.prepare (rate, false, factor);
+        prepareShape (rate);
         clar.reset (rate, 0.05);
         lastGain = 1.0e9f;
     }
     void updateEngine (bool, bool snap) noexcept override
     {
         const float a = f (amt) * 0.01f;
-        const float freqs[4] { f (freq), 4200.0f, 3200.0f, 9000.0f };
-        for (int j = 0; j < 4; ++j) engines[j].setParams (freqs[j], b (target[j]) ? a : 0.0f, snap);
+        const float freqs[kSounds] { f (freq), 4200.0f, 3200.0f, 9000.0f, 4000.0f };
+        for (int j = 0; j < kSounds; ++j) engines[j].setParams (freqs[j], b (target[j]) ? a : 0.0f, snap);
         const float c = f (clarity) * 0.01f;
         if (snap) clar.setCurrentAndTargetValue (c); else clar.setTargetValue (c);
     }
     void processEngine (float* const* ch, int numCh, int n) noexcept override
     {
-        for (auto& e : engines) e.process (ch, numCh, n);
+        measureShape (ch, numCh, n);
+        for (int j = 0; j < 4; ++j) engines[j].process (ch, numCh, n);
+        // K : par tranches de 16 échantillons, au poids que le tri lui donne (il ne baisse que les K)
+        for (int off = 0, c16 = 0; off < n; off += 16, ++c16)
+        {
+            engines[4].setWeight (kWeight[(size_t) std::min (c16, (int) kWeight.size() - 1)]);
+            float* sub[2] { ch[0] + off, ch[numCh > 1 ? 1 : 0] + off };
+            engines[4].process (sub, numCh, std::min (16, n - off));
+        }
         const float c = clar.getNextValue();
         clar.skip (std::max (0, n - 1));
         if (c <= 0.0005f && lastGain == 0.0f) return;
@@ -322,12 +360,66 @@ private:
         if (lastGain == 0.0f) return;
         for (int cc = 0; cc < numCh; ++cc) for (int s = 0; s < n; ++s) ch[cc][s] = shelf.process (ch[cc][s], cc);
     }
-    void resetEngine() noexcept override { shelf.reset(); duckS = 1.0f; }
-    DeEsser engines[4];
+    void resetEngine() noexcept override { shelf.reset(); duckS = 1.0f; for (auto& r : shape) for (auto& b : r) b.reset(); kSorter.reset(); }
+    int takeShape (double* out) noexcept override
+    {
+        const int ns = shapeN;
+        for (int j = 0; j < 4; ++j) { out[j] = shapeE[j]; shapeE[j] = 0.0; }
+        shapeN = 0;
+        return ns;
+    }
+    // la forme du son qui entre (pour la lettre affichée, comme ONIRIQUE DE-ESSER) : trois bandes raides (24 dB/oct) sur le
+    // milieu, en densité (puissance par Hz), et l'énergie totale. N'agit pas sur le son.
+    void prepareShape (double rate)
+    {
+        const double top = std::min (16000.0, 0.45 * rate);
+        const double edges[3][2] { { 2500.0, 4500.0 }, { 4500.0, 9000.0 }, { 9000.0, top } };
+        for (int k = 0; k < 3; ++k)
+        {
+            shape[k][0].setCoeffs (BiquadCoeffs::highpass (rate, edges[k][0], 0.7071)); shape[k][1].setCoeffs (BiquadCoeffs::highpass (rate, edges[k][0], 0.7071));
+            shape[k][2].setCoeffs (BiquadCoeffs::lowpass (rate, edges[k][1], 0.7071));  shape[k][3].setCoeffs (BiquadCoeffs::lowpass (rate, edges[k][1], 0.7071));
+            for (auto& b : shape[k]) b.reset();
+        }
+        shapeW[0] = 2000.0; shapeW[1] = 4500.0; shapeW[2] = std::max (1000.0, top - 9000.0);
+        kSorter.prepare (rate, top);
+        for (auto& e : shapeE) e = 0.0;
+        shapeN = 0;
+    }
+    void measureShape (const float* const* ch, int numCh, int n) noexcept
+    {
+        double e[4] {};
+        for (int i2 = 0; i2 < n; ++i2)
+        {
+            if ((i2 & 15) == 0) kWeight[(size_t) std::min (i2 >> 4, (int) kWeight.size() - 1)] = kSorter.weightK();
+            float mid = 0.0f;
+            for (int c = 0; c < numCh; ++c) mid += ch[c][i2];
+            mid /= (float) std::max (1, numCh);
+            e[3] += (double) mid * mid;
+            double b2[3];
+            for (int k = 0; k < 3; ++k)
+            {
+                float v = mid;
+                for (auto& b : shape[k]) v = b.process (v, 0);
+                b2[k] = (double) v * v;
+                e[k] += b2[k];
+            }
+            kSorter.push (mid, b2);
+        }
+        for (int k = 0; k < 3; ++k) shapeE[k] += e[k] / shapeW[k];
+        shapeE[3] += e[3];
+        shapeN += n;
+    }
+    Biquad shape[3][4];
+    double shapeE[4] {}, shapeW[3] { 2000.0, 4500.0, 7000.0 };
+    int shapeN = 0;
+    static constexpr int kSounds = 5;   // S, T, CH, F, K
+    KSorter kSorter;
+    std::array<float, 2048> kWeight {};   // le poids du K, par tranche de 16 échantillons du bloc
+    DeEsser engines[kSounds];
     Biquad shelf;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> clar;
     float lastGain = 0.0f, duckS = 1.0f;
-    std::atomic<float> *freq = nullptr, *amt = nullptr, *clarity = nullptr, *target[4] {};
+    std::atomic<float> *freq = nullptr, *amt = nullptr, *clarity = nullptr, *target[kSounds] {};
 };
 
 //------------------------------------------------------------------------------ TON
