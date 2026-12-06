@@ -30,6 +30,30 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
 
+    /* Identité VST3 : le code fabricant « Onir », celui du plugin depuis sa sortie (tous les projets le cherchent sous ce
+       nom). La version publiée du 2 au 6 décembre 2026 avait le code « Onrq » : on la déclare compatible, pour que les
+       projets enregistrés avec elle retrouvent aussi le plugin dans les DAW qui lisent cette compatibilité. */
+    struct Vst3Identity : juce::VST3ClientExtensions
+    {
+        std::vector<InterfaceId> getCompatibleClasses() const override
+        {
+            const auto onrq = convertJucePluginId (0x4f6e7271u /* Onrq */, (uint32_t) JucePlugin_PluginCode);
+           #if JUCE_WINDOWS
+            // JUCE 8.0.6 écrit ces identifiants octet par octet dans moduleinfo.json ; sous Windows, l'ordre COM des huit
+            // premiers octets donne alors une chaîne que le DAW lit de travers. La même UID dans l'ordre du texte en plus :
+            // la chaîne écrite est la bonne (l'autre entrée ne correspond à aucun plugin et reste sans effet).
+            auto text = onrq;
+            std::reverse (text.begin(), text.begin() + 4);
+            std::reverse (text.begin() + 4, text.begin() + 6);
+            std::reverse (text.begin() + 6, text.begin() + 8);
+            return { onrq, text };
+           #else
+            return { onrq };
+           #endif
+        }
+    } vst3Identity;
+    juce::VST3ClientExtensions* getVST3ClientExtensions() override { return &vst3Identity; }
+
     // Le bypass du DAW pilote directement le paramètre "Bypass" (fondu propre + latence alignée)
     juce::AudioProcessorParameter* getBypassParameter() const override { return apvts.getParameter (onirique::ids::bypass); }
 
