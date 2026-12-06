@@ -121,7 +121,8 @@ private:
     double murky = 0.0;          // 0 = voix nette, 1 = mesure trouble (consonne voisée, souffle) : la note jouée tient
     std::array<double, 5> lastWanted {};  // dernières mesures de la voix, telles quelles
     int wantedCount = 0;
-    int outlierRun = 0;          // mesures troubles de suite très loin de la voix
+    bool distrust = false;       // une mesure trouble a sauté loin de la voix : elle passe telle quelle jusqu'à ce qu'on la croie
+    double trustFrom = 0.0, trustTime = 0.0;   // la hauteur lue depuis, et depuis quand elle tient
     double rough = 0.0;          // gigue de la mesure (demi-tons, d'une trame à l'autre, hors mouvement régulier)
 
     void resetCentre (double pitch) noexcept;

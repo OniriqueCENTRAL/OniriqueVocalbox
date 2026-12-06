@@ -53,8 +53,18 @@ namespace
     constexpr double murkyFrom = 0.92, murkyTo = 0.78;   // netteté : nette -> trouble
     constexpr double murkyHz = 30.0;                     // lissage de la netteté (une trame trouble isolée ne compte pas)
     constexpr double murkyHysteresis = 2.0;              // demi-tons : marge d'une mesure trouble
-    constexpr double murkyLeap = 7.0;                    // demi-tons : saut d'une mesure trouble qui n'est pas la voix...
-    constexpr int murkyOutlierFrames = 6;                // ... sauf s'il dure plus que ça (une quinzaine de ms)
+    // La marge ne retient jamais une note à plus de ça de la voix : sur l'attaque soufflée de « hyp » (6 décembre), la
+    // voix montait de 68 à 70,5 et la sortie, restée sur 68, la tirait de deux demi-tons et demi vers le bas.
+    constexpr double murkyReach = 1.5;                   // demi-tons
+    constexpr double murkyLeap = 7.0;                    // demi-tons : saut d'une mesure trouble qui n'est pas la voix
+    constexpr double murkyReturnLeap = 3.0;              // ... ou qui revient, après un trou, loin de la note quittée
+    // Après un tel saut, la mesure n'est plus crue sur parole : une voix en fry (« hyp ») fait sonner ses formants, et le
+    // détecteur saute de l'un à l'autre (74,5 puis 36,7 puis 63 en 40 ms). Corriger là, c'est poser des grains sur une
+    // période qui n'est pas celle de la voix : ça grésille. La voix passe donc telle quelle jusqu'à ce que le son
+    // redevienne net, ou que la hauteur lue tienne vraiment.
+    constexpr double trustMurky = 0.35;                  // la netteté est revenue (trouble lissé sous ça)
+    constexpr double trustRange = 0.6;                   // demi-ton : une hauteur qui ne sort plus de cette plage...
+    constexpr double trustFor = 0.05;                    // s : ... pendant ça est bien la voix
     // Gigue : sur une voix soufflée, la mesure saute d'un demi-ton d'une trame à l'autre sans que la voix bouge. La
     // décision regarde alors la médiane des dernières mesures (une voix nette, même rapide, n'est jamais retardée).
     constexpr double roughHz = 40.0;
@@ -182,7 +192,8 @@ void PitchCorrector::reset() noexcept
     vibRateScale = vibDepthScale = 1.0;
     velocity = 0.0;
     murky = rough = 0.0;
-    wantedCount = outlierRun = 0;
+    wantedCount = 0;
+    distrust = false;
     gliding = false;
     glideHold = glideTime = swing = excursion = bandTime = 0.0;
     resumeTime = 1.0;
@@ -277,7 +288,10 @@ double PitchCorrector::snapMargin (double base, double judged, int current, doub
     double margin = base + still * (steady - base);
     if (sinceSwitch < returnHold && candidate == leftNote)
         margin = std::max (margin, steady);
-    // mesure trouble : la note jouée tient (sauf départ franc de la voix)
+    // mesure trouble : la note jouée tient (sauf départ franc de la voix), mais jamais loin de la voix
+    // (la voix lissée doit s'en être éloignée elle aussi : une trame qui gigue seule ne fait pas changer de note)
+    if (std::abs (judged - (double) current) > murkyReach && std::abs (quick - (double) current) > murkyReach)
+        return margin;
     return margin + murky * std::max (0.0, murkyHysteresis - margin);
 }
 
@@ -381,25 +395,34 @@ PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz,
     {
         const double jump = wanted - quick;
         const double octaves = std::round (jump / 12.0);
-        if (octaves != 0.0 && std::abs (octaves) <= 2.0 && std::abs (jump - 12.0 * octaves) < octaveSlack)
+        if (! distrust && octaves != 0.0 && std::abs (octaves) <= 2.0 && std::abs (jump - 12.0 * octaves) < octaveSlack)
         {
             shiftOctaves (12.0 * octaves);
         }
-        else if (murky > 0.5 && std::abs (jump) > murkyLeap)
+        else if (! distrust && murky > 0.5 && std::abs (jump) > (silentFor > 0.0 ? murkyReturnLeap : murkyLeap))
         {
             // Mesure trouble qui saute loin de la voix (une voix éraillée, un souffle) : on ne décale pas la voix vers
-            // une note qui n'a rien à voir, elle passe telle quelle le temps que la mesure se reprenne...
-            if (++outlierRun <= murkyOutlierFrames)
+            // une note qui n'a rien à voir, elle passe telle quelle le temps que la mesure se reprenne ; on repartira
+            // de là où elle est, une fois la mesure crue.
+            distrust = true;
+            trustFrom = wanted;
+            trustTime = 0.0;
+        }
+
+        if (distrust)
+        {
+            if (std::abs (wanted - trustFrom) > trustRange) { trustFrom = wanted; trustTime = 0.0; }
+            trustTime += dt;
+            if (murky > trustMurky && trustTime < trustFor)
                 return { false, lastIn, lastOut, 0.0f, lastNote };
 
-            // ... sauf si la voix est vraiment ailleurs : on repart de là.
+            distrust = false;
             quick = fast = wanted;
             resetCentre (wanted);
             recentIndex = recentCount = 0;
             wantedCount = 0;
             rough = 0.0;
         }
-        outlierRun = 0;
     }
 
     if (! active)
@@ -427,7 +450,8 @@ PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz,
         bandTime = 0.0;
         anchor = wanted;
         murky = 0.0;
-        wantedCount = outlierRun = 0;
+        wantedCount = 0;
+    distrust = false;
         rough = 0.0;
     }
 
