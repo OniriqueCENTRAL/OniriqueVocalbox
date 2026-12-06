@@ -38,7 +38,7 @@ void drawGlass (juce::Graphics&, juce::Rectangle<float>, float corner, float u, 
 } // namespace onirique::ui
 
 //==============================================================================
-/*  Le potard « Graduations » (choix B) : 21 repères qui s'allument en braise jusqu'à la valeur (depuis le zéro pour un réglage
+/*  Le potard « SEGMENTS » (OniriqueKnob.h) : une couronne de segments qui s'allument jusqu'à la valeur (depuis le zéro pour un réglage
     négatif / positif), un capuchon mat et un trait blanc pour la position.
     Nom au-dessus, valeur dessous. Glisser verticalement (Maj : fin), molette, double-clic = valeur d'usine. */
 class StarKnob : public juce::Component, public juce::SettableTooltipClient, public Animated

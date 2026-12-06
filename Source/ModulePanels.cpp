@@ -1,4 +1,5 @@
 #include "ModulePanels.h"
+#include "OniriqueKnob.h"
 #include "PaintProfile.h"
 #include <unordered_map>
 
@@ -120,51 +121,16 @@ void StarKnob::paint (juce::Graphics& g)
     if (glow > 0.01f)
         ui::softGlowEllipse (g, k.reduced (d * 0.1f), onirique::look::ember.withAlpha (0.45f * glow * alpha), 11.0f * u);   // reste dans le potard : pas de bord coupé
 
-    // le potard B (graduations) : 21 repères autour (un grand tous les 5), allumés en braise jusqu'à la valeur, depuis le
-    // zéro pour un réglage qui va du négatif au positif ; au centre un capuchon mat et un trait blanc pour la position
+    // le potard SEGMENTS (OniriqueKnob.h) : une couronne de segments allumés jusqu'à la valeur, depuis le zéro pour un
+    // réglage qui va du négatif au positif, de plus en plus vifs vers la valeur ; capuchon mat, puits sombre, trait blanc
     float from = 0.0f;
     if (param != nullptr)
     {
         const auto& range = param->getNormalisableRange();
         if (range.start < 0.0f && range.end > 0.0f) from = range.convertTo0to1 (0.0f);
     }
-    const float lo = std::min (from, shown), hi = std::max (from, shown);
-    for (int i = 0; i <= 20; ++i)
-    {
-        const float t = (float) i / 20.0f, ang = kArc0 + (kArc1 - kArc0) * t;
-        const bool big = i % 5 == 0, lit = t >= lo - 1.0e-4f && t <= hi + 1.0e-4f && (hi - lo > 0.002f || t == from);
-        const float r0 = d * (big ? 0.385f : 0.415f), r1 = d * 0.475f;
-        const juce::Line<float> tick (c.x + r0 * std::sin (ang), c.y - r0 * std::cos (ang), c.x + r1 * std::sin (ang), c.y - r1 * std::cos (ang));
-        const float w = std::max (1.0f, d * (big ? 0.024f : 0.016f));
-        g.setColour ((lit ? onirique::look::ember : juce::Colour (255, 236, 238).withAlpha (0.18f)).withMultipliedAlpha (alpha));
-        juce::Path p;
-        p.startNewSubPath (tick.getStart()); p.lineTo (tick.getEnd());
-        g.strokePath (p, juce::PathStrokeType (w, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    }
-
-    // le capuchon : ombre douce dessous, mat (#1c1412 -> #120c0d), liseré rosé, reflet léger en haut
-    const float br = d * 0.32f;
-    const auto cap = juce::Rectangle<float> (2.0f * br, 2.0f * br).withCentre (c);
-    for (int q = 3; q >= 1; --q)
-    {
-        g.setColour (juce::Colours::black.withAlpha (0.16f * alpha));
-        g.fillEllipse (cap.translated (0.0f, 2.5f * u).expanded (1.0f * u * (float) q));
-    }
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff1e1614), c.x, cap.getY(), juce::Colour (0xff110b0c), c.x, cap.getBottom(), false));
-    g.setOpacity (alpha);
-    g.fillEllipse (cap);
-    g.setColour (juce::Colour (255, 220, 225).withAlpha (0.10f * alpha));
-    g.drawEllipse (cap.reduced (0.5f), std::max (0.8f, 0.6f * u));
-    g.setColour (juce::Colours::white.withAlpha (0.05f * alpha));
-    g.drawEllipse (cap.reduced (2.0f * u), std::max (0.6f, 0.5f * u));
-
-    // le trait de position
-    // (a : l'angle de la valeur, calculé plus haut)
-    juce::Path ptr;
-    ptr.startNewSubPath (c.x + d * 0.12f * std::sin (a), c.y - d * 0.12f * std::cos (a));
-    ptr.lineTo (c.x + d * 0.27f * std::sin (a), c.y - d * 0.27f * std::cos (a));
-    g.setColour (juce::Colour (0xffF4ECEC).withAlpha (alpha));
-    g.strokePath (ptr, juce::PathStrokeType (std::max (1.2f, d * 0.026f), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    onirique::ui::drawKnobSegments (g, c, d, from, shown, kArc0, kArc1, onirique::look::ember, alpha);
+    onirique::ui::drawKnobCap (g, c, d, a, onirique::look::ember, 0.0f, alpha);
 
     if (showValue && param != nullptr)
     {

@@ -183,8 +183,8 @@ void OniriqueLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int
     const float glow = (float) props.getWithDefault ("glow", 0.0f);
     const bool bipolar = (bool) props.getWithDefault ("bipolar", false);
 
-    // ---- le potard ONIRIQUE, le même dans tous les plugins de la marque (OniriqueKnob.h) : graduations allumées
-    //      jusqu'à la valeur (depuis le centre si bipolaire), corps biseauté, aiguille à l'étoile
+    // ---- le potard SEGMENTS de VOCALBOX (OniriqueKnob.h) : couronne de segments allumés
+    //      jusqu'à la valeur (depuis le centre si bipolaire), capuchon mat, puits sombre, trait blanc
     onirique::ui::drawKnob (g, b, shown, a0, a1, ui::ember, bipolar, s.isMouseOverOrDragging() || glow > 0.5f);
 
     // ---- bornes de l'échelle
