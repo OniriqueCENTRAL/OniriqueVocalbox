@@ -1616,6 +1616,98 @@ void testExtreme (double fs)
 }
 
 //==============================================================================
+//  Voix posée près du milieu de deux notes : la sortie ne doit pas papillonner (« hypnotisé » de Nov, 6 décembre)
+//==============================================================================
+
+/** Notes jouées par la sortie, mesurées toutes les 2 ms entre t0 et t1 : chaque mesure prend la note de la gamme la plus
+    proche (sur deux notes candidates a et b), et on compte les changements de note qui tiennent au moins deux mesures.
+    rendu : nombre de bascules, et le plus court séjour sur une note (s). */
+int countFlips (const std::vector<float>& out, double fs, double t0, double t1, double a, double b, double* shortest = nullptr)
+{
+    const int window = (int) (0.006 * fs), hop = (int) (0.002 * fs);
+    int flips = 0, current = -1, pending = -1, pendingN = 0;
+    double since = t0, best = 1.0e9;
+    for (int st = (int) (t0 * fs); st + window < (int) (t1 * fs); st += hop)
+    {
+        const double m = windowMidi (out, st, window, fs, std::min (a, b) - 1.5, std::max (a, b) + 1.5);
+        if (m <= 0.0) continue;
+        const int n = std::abs (m - a) <= std::abs (m - b) ? 0 : 1;
+        if (current < 0) { current = n; continue; }
+        if (n == current) { pendingN = 0; continue; }
+        if (n != pending) { pending = n; pendingN = 0; }
+        if (++pendingN >= 2)
+        {
+            const double t = ((double) st + 0.5 * window) / fs;
+            if (flips > 0) best = std::min (best, t - since);
+            since = t;
+            ++flips;
+            current = n;
+            pendingN = 0;
+        }
+    }
+    if (shortest != nullptr) *shortest = best;
+    return flips;
+}
+
+void testFlutter (double fs)
+{
+    const VoiceModel model (fs);
+    const Setting settings[] = { { "Retune 0    ", 0.0f, false }, { "Retune -1   ", -1.0f, false }, { "Retune -3   ", -3.0f, false }, { "Hard Tune   ", 0.0f, true } };
+    const std::uint16_t eMajor = pitchClassMask (scales[1].mask, 4);   // mi majeur : do# et ré# entourent le ré, hors gamme
+
+    std::printf ("\n[X3] Voix posee pres du milieu de deux notes (do#4 / re#4, mi majeur) : bascules de la sortie\n");
+    std::printf ("    reglage        tenue au milieu (1 s, note la plus courte)   tenue a +/-0,15   montee lente do# -> re#   descente lente re# -> do#\n");
+    std::mt19937 rng (7);
+    std::normal_distribution<double> g (0.0, 1.0);
+    // micro-variations d'une vraie voix : dérive lente + tremblement (5 a 9 Hz), quelques centièmes de demi-ton
+    std::vector<double> wobble (4096);
+    {
+        double slow = 0.0, fast = 0.0;
+        for (auto& w : wobble) { slow += 0.02 * g (rng) - 0.01 * slow; fast += 0.25 * (0.05 * g (rng) - fast); w = slow + fast; }
+    }
+    const auto wob = [&wobble] (double t) { const double x = t * 1000.0; const int i = (int) x % 4095; const double f = x - std::floor (x); return wobble[(size_t) i] * (1.0 - f) + wobble[(size_t) i + 1] * f; };
+    const auto midiHz = [] (double m) { return 440.0 * std::pow (2.0, (m - 69.0) / 12.0); };
+    const double a = 61.0, b = 63.0;
+
+    for (const auto& s : settings)
+    {
+        int flips[4] {};
+        double shortest = 1.0e9;
+        // 1. tenue juste au milieu (ré, 62) avec les micro-variations
+        {
+            const auto v = synthVoice (model, 1.6, [&] (double t) { return midiHz (62.0 + wob (t)); }, 0.003);
+            flips[0] = countFlips (run (v, fs, extremeParams (s, eMajor)), fs, 0.3, 1.4, a, b, &shortest);
+        }
+        // 2. tenues à 0,15 demi-ton du milieu, d'un côté puis de l'autre
+        {
+            const auto v = synthVoice (model, 2.2, [&] (double t) { return midiHz ((t < 1.1 ? 61.85 : 62.15) + wob (t)); }, 0.003);
+            flips[1] = countFlips (run (v, fs, extremeParams (s, eMajor)), fs, 0.3, 2.0, a, b);   // 1 bascule attendue
+        }
+        // 3. et 4. glissé lent (150 ms) d'une note à l'autre, avec les micro-variations : une seule bascule attendue
+        for (int dir = 0; dir < 2; ++dir)
+        {
+            const double from = dir == 0 ? 61.1 : 62.9, to = dir == 0 ? 62.9 : 61.1;
+            const auto v = synthVoice (model, 1.2, [&] (double t)
+            {
+                const double x = std::clamp ((t - 0.5) / 0.15, 0.0, 1.0);
+                return midiHz (from + (to - from) * (0.5 - 0.5 * std::cos (pi * x)) + wob (t));
+            }, 0.003);
+            flips[2 + dir] = countFlips (run (v, fs, extremeParams (s, eMajor)), fs, 0.3, 1.0, a, b);
+        }
+        const std::string brief = flips[0] >= 2 ? std::to_string ((int) std::lround (1000.0 * shortest)) + " ms" : "-";
+        std::printf ("    %s      %3d  (%6s)                       %3d                   %3d                        %3d\n", s.name, flips[0], brief.c_str(),
+                     flips[1], flips[2], flips[3]);
+        if (! s.hard)
+        {
+            // une voix qui dérive d'un côté puis de l'autre peut changer de note, mais jamais en papillonnant
+            check (flips[0] <= 4 && (flips[0] < 2 || shortest >= 0.1), "une voix tenue au milieu de deux notes ne doit pas faire papillonner la sortie");
+            check (flips[1] <= 2, "une voix tenue pres du milieu ne doit changer de note qu'une fois");
+            check (flips[2] <= 1 && flips[3] <= 1, "un glisse lent d'une note a l'autre ne doit basculer qu'une fois");
+        }
+    }
+}
+
+//==============================================================================
 //  Pannes : tout ce qu'un hôte ou un utilisateur peut infliger au moteur
 //==============================================================================
 void testFaults (double fs)
@@ -2593,6 +2685,9 @@ int main (int argc, char** argv)
 
         if (only == "extreme")
             testExtreme (fs);
+
+        if (wanted ("justesse") || only == "papillon")
+            testFlutter (fs);
 
         if (only == "trace0") traceStep (fs, 0.0f, false);
         if (only == "tracevib") traceVibrato (fs);

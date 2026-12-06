@@ -35,6 +35,17 @@ namespace
     constexpr double snapQuickHz = 100.0;
     constexpr double snapHysteresis = 0.04, extremeHysteresis = 0.015;
     constexpr double hardQuickHz = 60.0;
+    // ... mais une voix qui tient sa note (elle ne bouge pas) près du milieu de deux notes ferait papillonner la sortie
+    // d'une note à l'autre au moindre tremblement (« hypnotisé », 6 décembre). La marge s'élargit donc tant que la voix
+    // est posée, et redevient minuscule dès qu'elle bouge : un vrai changement de note bascule toujours d'un coup.
+    constexpr double steadyHysteresis = 0.5;             // demi-ton : marge d'une voix immobile (entre deux notes à un ton)...
+    constexpr double steadyOverGap = 0.35;               // ... et au plus 35 % de l'écart des deux notes (0,35 à un demi-ton)
+    constexpr double steadyAfter = 0.04;                 // s : pas avant que la note soit posée (une attaque se corrige vite)
+    constexpr double nearerFor = 0.12;                   // s : une voix restée tout ce temps plus près d'une autre note y va
+    constexpr double steadySpeedFrom = 6.0, steadySpeedTo = 20.0;   // demi-tons par seconde : immobile -> en mouvement
+    // Et juste après une bascule, revenir à la note qu'on vient de quitter demande la marge d'une voix posée : jamais
+    // d'aller-retour en quelques ms.
+    constexpr double returnHold = 0.08;                  // s
 
     // Transitions. La voix quitte sa note dès qu'elle s'en écarte plus que son
     // propre vibrato, vite, et en s'éloignant : la correction se fige alors à
@@ -144,6 +155,9 @@ void PitchCorrector::reset() noexcept
     silentFor = 1.0e9;
     target = snapTarget = shownNote = 0;
     held = 0.0;
+    leftNote = -1000;
+    sinceSwitch = 1.0e9;
+    phraseTime = closerTime = 0.0;
     quick = fast = 0.0;
     recentIndex = recentCount = 0;
     resetCentre (0.0);
@@ -222,6 +236,39 @@ int PitchCorrector::pickSnapNote (int current, double judged, double ahead, doub
     return next;
 }
 
+/** Marge de SNAP et de HARD TUNE : celle du réglage tant que la voix bouge, celle d'une voix posée quand elle tient sa
+    note (ou qu'elle voudrait revenir tout de suite à la note qu'on vient de quitter). */
+double PitchCorrector::snapMargin (double base, double judged, int current, double dt, std::uint16_t mask) noexcept
+{
+    const int candidate = nearestNote (judged, mask);
+    if (candidate == current)
+    {
+        closerTime = 0.0;
+        return base;
+    }
+
+    // une voix restée longtemps plus près d'une autre note y va, quoi qu'il arrive (jamais de note fausse qui s'installe)
+    closerTime = std::abs (judged - (double) candidate) + base < std::abs (judged - (double) current) ? closerTime + dt : 0.0;
+    if (closerTime >= nearerFor)
+        return base;
+
+    const double steady = std::max (base, std::min (steadyHysteresis, steadyOverGap * (double) std::abs (candidate - current)));
+    // au début d'une phrase ou d'une note la voix se pose : marge du réglage (une attaque se corrige vite)
+    const bool posed = recentCount == (int) recent.size() && std::min (phraseTime, sinceSwitch) >= steadyAfter;
+    const double still = posed ? 1.0 - smoothStep (steadySpeedFrom, steadySpeedTo, std::abs (velocity)) : 0.0;
+    double margin = base + still * (steady - base);
+    if (sinceSwitch < returnHold && candidate == leftNote)
+        margin = std::max (margin, steady);
+    return margin;
+}
+
+/** Une bascule de SNAP ou de HARD TUNE : la note quittée est retenue un instant (voir returnHold). */
+void PitchCorrector::noteSwitched (int from) noexcept
+{
+    leftNote = from;
+    sinceSwitch = 0.0;
+}
+
 /** Variation du vibrato créé : chaque cycle a sa durée et son ampleur, un peu différentes. */
 void PitchCorrector::varyVibrato() noexcept
 {
@@ -264,6 +311,9 @@ PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz,
         snapTarget = shownNote = target;
         held = 0.0;
         quick = fast = wanted;
+        leftNote = -1000;
+        sinceSwitch = 1.0e9;
+        phraseTime = closerTime = 0.0;
         recentIndex = recentCount = 0;
         resetCentre (wanted);
         shiftA = shift = 0.0;
@@ -279,6 +329,8 @@ PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz,
 
     silentFor = 0.0;
     held += dt;
+    sinceSwitch += dt;
+    phraseTime += dt;
 
     quick += followHz (dt, quickHz) * (wanted - quick);
     updateCentre (quick, dt);
@@ -310,9 +362,11 @@ PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz,
     {
         // La note se juge sur la voix à peine lissée, et la sortie est la note
         // elle-même : plate, et le saut se fait d'un coup.
-        const int picked = pickSnapNote (target, judgedSnap, ahead, hardHysteresis + (extremeHysteresis - hardHysteresis) * extreme, p.noteMask);
+        const int picked = pickSnapNote (target, judgedSnap, ahead,
+                                         snapMargin (hardHysteresis + (extremeHysteresis - hardHysteresis) * extreme, judgedSnap, target, dt, p.noteMask), p.noteMask);
         if (picked != target)
         {
+            noteSwitched (target);
             target = picked;
             held = 0.0;
             vibTime = vibPhase = 0.0;
@@ -438,7 +492,11 @@ PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz,
         const bool direct = gliding || leapt || extreme > 0.0;
         const double margin = snapHysteresis + (extremeHysteresis - snapHysteresis) * extreme
                             + (gliding && ! leapt ? (1.0 - extreme) * std::min (vibratoSwing, 0.5) : 0.0);
-        snapTarget = pickSnapNote (snapTarget, direct ? judgedSnap : centre, direct ? ahead : 0.0, margin, p.noteMask);
+        const double judged = direct ? judgedSnap : centre;
+        const int picked = pickSnapNote (snapTarget, judged, direct ? ahead : 0.0, snapMargin (margin, judged, snapTarget, dt, p.noteMask), p.noteMask);
+        if (picked != snapTarget)
+            noteSwitched (snapTarget);
+        snapTarget = picked;
     }
     else
     {

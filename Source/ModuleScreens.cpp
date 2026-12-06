@@ -409,7 +409,7 @@ private:
             case modules::deess:
             {
                 juce::StringArray on;
-                for (auto [id, n] : { std::pair { ids::deessS, "S" }, { ids::deessT, "T" }, { ids::deessCH, "CH" }, { ids::deessF, "F" } }) if (get (id) > 0.5f) on.add (n);
+                for (auto [id, n] : { std::pair { ids::deessS, "S" }, { ids::deessT, "T" }, { ids::deessCH, "CH" }, { ids::deessF, "F" }, { ids::deessK, "K" } }) if (get (id) > 0.5f) on.add (n);
                 title = utf8 ("DE-ESSER · CE QUI EST RETIRÉ EN BRAISE");
                 legend = { { utf8 ("GARDÉ"), cMist }, { utf8 ("RETIRÉ"), cEmber } };
                 stat = (on.isEmpty() ? juce::String ("AUCUN SON") : on.joinIntoString (" + ")) + dot + hz (get (ids::deessFreq)) + utf8 (" · −") + juce::String (red, 1) + " dB"
@@ -624,6 +624,8 @@ private:
             Group gp { i, j + 1, -1, 0.0f };
             for (int q = i; q <= j; ++q) gp.red = std::max (gp.red, gr[(size_t) q]);
             gp.who = soundOf (gp, n);
+            // la lettre d'un son seulement s'il est coché : un son décoché n'a ni lettre, ni couleur, ni compte
+            if (gp.who >= 0 && ! ticked (gp.who)) gp.who = -1;
             v.push_back (gp);
             i = j;
         }
@@ -665,9 +667,15 @@ private:
         int counts[kSounds] {};
         for (const auto& gp : groups) if (gp.who >= 0 && gp.who < kSounds) counts[gp.who]++;
         juce::String sum;
-        for (int t = 0; t < kSounds; ++t) sum << soundName (t) << " " << counts[t] << (t < kSounds - 1 ? "   " : "");
         bool any = false;
-        for (int t = 0; t < kSounds; ++t) any = any || ticked (t);
+        legend.clear();   // la légende aussi : seulement les sons cochés
+        for (int t = 0; t < kSounds; ++t)
+            if (ticked (t))
+            {
+                sum << (any ? "   " : "") << soundName (t) << " " << counts[t];
+                legend.push_back ({ soundName (t), soundColour (t) });
+                any = true;
+            }
         stat = (any ? sum : juce::String ("AUCUN SON")) + dot + hz (get (ids::deessFreq)) + utf8 (" · −") + juce::String (red, 1) + " dB"
              + (get (ids::deessClarity) > 0.5f ? dot + "CLARITY " + juce::String (juce::roundToInt (get (ids::deessClarity))) + " %" : juce::String());
     }

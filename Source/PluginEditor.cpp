@@ -955,6 +955,10 @@ VocalBoxView::VocalBoxView (OniriqueVocalBoxAudioProcessor& p)
     select (processor.apvts.state.getProperty ("selectedModule", chain[0]));
    #if ONIRIQUE_UI_TEST
     // essais locaux : ONIRIQUE_UI_MODULE=<code> ouvre ce module, ONIRIQUE_UI_PICKER=1 ouvre le +
+    // ONIRIQUE_UI_SET="deessAmt=60,deessT=0" : des réglages du premier exemplaire de chaque module, posés à l'ouverture
+    for (const auto& kv : juce::StringArray::fromTokens (juce::SystemStats::getEnvironmentVariable ("ONIRIQUE_UI_SET", {}), ",", {}))
+        if (auto* prm = processor.param (kv.upToFirstOccurrenceOf ("=", false, false).trim().toRawUTF8(), 0))
+            prm->setValueNotifyingHost (prm->convertTo0to1 (kv.fromFirstOccurrenceOf ("=", false, false).getFloatValue()));
     if (const auto m = juce::SystemStats::getEnvironmentVariable ("ONIRIQUE_UI_MODULE", {}); m.isNotEmpty()) select (m.getIntValue());
     if (juce::SystemStats::getEnvironmentVariable ("ONIRIQUE_UI_PICKER", {}).isNotEmpty()) picker.open();
     // ONIRIQUE_UI_HABIT=1 : les suggestions des habitudes (page AUTO MIX et module affiché)

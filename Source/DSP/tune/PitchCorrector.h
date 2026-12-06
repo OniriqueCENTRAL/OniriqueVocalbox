@@ -100,6 +100,8 @@ public:
 private:
     void chooseNote (double judged, double hysteresis, std::uint16_t mask) noexcept;
     static int pickSnapNote (int current, double judged, double ahead, double hysteresis, std::uint16_t mask) noexcept;
+    double snapMargin (double base, double judged, int current, double dt, std::uint16_t mask) noexcept;
+    void noteSwitched (int from) noexcept;
     double createdVibrato (double dt, const VibratoParams&) noexcept;
     Output finish (double pitch, double outMidi, float pin) noexcept;
 
@@ -108,6 +110,10 @@ private:
     int target = 0;
     int snapTarget = 0;          // la note que fait entendre SNAP (Retune 0 et en dessous)
     int shownNote = 0;           // la note visée annoncée (affichage, vocodeur)
+    int leftNote = -1000;        // la dernière note quittée par SNAP / HARD TUNE...
+    double sinceSwitch = 1.0e9;  // ... et depuis quand
+    double phraseTime = 0.0;     // depuis le début de la phrase
+    double closerTime = 0.0;     // depuis quand la voix est plus près d'une autre note que celle jouée
     double held = 0.0;           // depuis quand la note visée n'a pas changé
 
     void resetCentre (double pitch) noexcept;
