@@ -194,7 +194,7 @@ void ChainStrip::reveal (int i)
     scrollTarget = juce::jlimit (0.0f, std::max (0.0f, contentWidth() - w), scrollTarget);
 }
 
-void ChainStrip::sync()
+bool ChainStrip::sync()
 {
     const auto chain = processor.getChain();
     std::vector<Tile> next;
@@ -207,20 +207,22 @@ void ChainStrip::sync()
     }
     const bool changed = next.size() != tiles.size()
                       || ! std::equal (next.begin(), next.end(), tiles.begin(), [] (const Tile& a, const Tile& b) { return a.code == b.code; });
-    if (! changed) return;
+    if (! changed) return false;
     const int dragCode = dragTile >= 0 && dragTile < (int) tiles.size() ? tiles[(size_t) dragTile].code : 0;
     tiles = std::move (next);
     dragTile = -1;
     for (int i = 0; i < (int) tiles.size(); ++i) if (tiles[(size_t) i].code == dragCode) dragTile = i;
     hoverTile = -1;
     scrollTarget = juce::jlimit (0.0f, std::max (0.0f, contentWidth() - (float) getWidth()), scrollTarget);
+    return true;
 }
 
 void ChainStrip::tick()
 {
-    sync();
+    // la chaîne a changé (AUTO MIX, une chaîne chargée) : les carrés arrivent à leur place sans bouger, toute la rangée est
+    // redessinée (sinon seuls les carrés dont le mini-mètre bouge apparaissaient)
+    bool moved = sync();
     const float u = ui::unitOf (*this);
-    bool moved = false;
     // pendant un glisser près d'un bord : la rangée défile
     if (dragTile >= 0 && dragMoved)
     {
@@ -1458,12 +1460,16 @@ OniriqueVocalBoxAudioProcessorEditor::OniriqueVocalBoxAudioProcessorEditor (Onir
             if (auto os = f.createOutputStream()) juce::PNGImageFormat().writeImageToStream (img, *os);
         });
     }
+    if (auto* f = std::getenv ("ONIRIQUE_FILM")) film = std::make_unique<onirique::film::Driver> (*this, juce::File (juce::String (f)));
    #endif
 }
 
 OniriqueVocalBoxAudioProcessorEditor::~OniriqueVocalBoxAudioProcessorEditor()
 {
     stopTimer();
+   #if ONIRIQUE_UI_TEST
+    film.reset();
+   #endif
     window::rememberOnThisComputer ("ONIRIQUE VOCALBOX", getWidth(), getHeight());
     // les flous gardés par les lueurs : vidés ici (des images gardées jusqu'au déchargement du plugin le bloqueraient)
     onirique::ui::clearGlowCache();

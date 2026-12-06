@@ -3,6 +3,9 @@
 #include "License/LicenseOverlay.h"
 #include "ModulePanels.h"
 #include "StartScreen.h"
+#if ONIRIQUE_UI_TEST
+ #include "ui/OniriqueFilm.h"
+#endif
 
 namespace onirique::ui
 {
@@ -41,7 +44,7 @@ private:
     int tileAt (juce::Point<float>) const;
     juce::Rectangle<float> powerRect (const juce::Rectangle<float>& t) const;
     juce::Rectangle<float> closeRect (const juce::Rectangle<float>& t) const;
-    void sync();
+    bool sync();   // true : la chaîne a changé
     bool isOn (int code) const;
     void reveal (int index);
 
@@ -276,6 +279,9 @@ private:
     ProfileTopButton profileTop { "MON PROFIL", false }, libraryTop { juce::String::fromUTF8 ("CHAÎNES"), true };
     std::unique_ptr<juce::Component> profileCard, libraryCard;
     bool restoringSize = true;
+#if ONIRIQUE_UI_TEST
+    std::unique_ptr<onirique::film::Driver> film;   // vidéos des fiches (ONIRIQUE_FILM), essais locaux seulement
+#endif
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (OniriqueVocalBoxAudioProcessorEditor)
 };

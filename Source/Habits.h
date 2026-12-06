@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_core/juce_core.h>
+#include "Learning.h"
 #include <map>
 #include <vector>
 #include <algorithm>
@@ -16,7 +17,7 @@ namespace onirique::habits
 {
 inline juce::File file()
 {
-    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Onirique").getChildFile ("VocalBox").getChildFile ("habits.json");
+    return learning::userDir().getChildFile ("habits.json");
 }
 
 inline juce::CriticalSection& lock() { static juce::CriticalSection l; return l; }

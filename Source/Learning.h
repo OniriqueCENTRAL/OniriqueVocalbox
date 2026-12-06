@@ -8,9 +8,19 @@
     Le choix est gardé pour l'ordinateur : AppData/Onirique/VocalBox/learning.txt (« 1 » ou « 0 »). */
 namespace onirique::learning
 {
+// essais locaux (build ONIRIQUE_UI_TEST lancé avec ONIRIQUE_UI_TEST=...) : un dossier à part, dans le temporaire. Les essais
+// et les vidéos ne touchent ni aux habitudes ni à l'apprentissage de l'ordinateur, et rien ne part au serveur.
+inline juce::File userDir()
+{
+   #if ONIRIQUE_UI_TEST
+    if (juce::SystemStats::getEnvironmentVariable ("ONIRIQUE_UI_TEST", {}).isNotEmpty())
+        return juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("onirique-vocalbox-essais");
+   #endif
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Onirique/VocalBox");
+}
 inline juce::File file()
 {
-    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Onirique/VocalBox/learning.txt");
+    return userDir().getChildFile ("learning.txt");
 }
 inline bool enabled() { return file().loadFileAsString().trim() == "1"; }
 inline void setEnabled (bool on)
