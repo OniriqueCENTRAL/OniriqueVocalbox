@@ -29,6 +29,13 @@ namespace
     constexpr double naturalHysteresis = 0.10;
     constexpr double hardHysteresis = 0.04;
 
+    // SNAP (Retune 0 et en dessous) : la voix à peine lissée décide (25 Hz -> 100 Hz, puis plus aucun lissage à -3),
+    // avec une marge de 0,04 demi-ton (comme HARD TUNE) qui fond jusqu'à 0,015 à -3 : la bascule tombe au milieu des deux notes.
+    constexpr double snapFrom = 1.0, snapTo = 5.0;       // ms de Retune : SNAP entier en dessous, naturel au-dessus (presets de 5 ms et plus inchangés)
+    constexpr double snapQuickHz = 100.0;
+    constexpr double snapHysteresis = 0.04, extremeHysteresis = 0.015;
+    constexpr double hardQuickHz = 60.0;
+
     // Transitions. La voix quitte sa note dès qu'elle s'en écarte plus que son
     // propre vibrato, vite, et en s'éloignant : la correction se fige alors à
     // celle de la note quittée, et la sortie glisse exactement comme la voix.
@@ -135,9 +142,9 @@ void PitchCorrector::reset() noexcept
 {
     active = false;
     silentFor = 1.0e9;
-    target = 0;
+    target = snapTarget = shownNote = 0;
     held = 0.0;
-    quick = 0.0;
+    quick = fast = 0.0;
     recentIndex = recentCount = 0;
     resetCentre (0.0);
     shiftA = shift = 0.0;
@@ -191,6 +198,30 @@ void PitchCorrector::chooseNote (double judged, double hysteresis, std::uint16_t
     }
 }
 
+/** Note de SNAP et de HARD TUNE : la plus proche de la voix, avec une marge ; et en regardant où sera la voix un peu
+    plus loin : une note qu'elle ne fait que traverser (un saut d'une tierce traverse la seconde) n'est jamais jouée,
+    on va droit à celle où elle arrive. */
+int PitchCorrector::pickSnapNote (int current, double judged, double ahead, double hysteresis, std::uint16_t mask) noexcept
+{
+    const int candidate = nearestNote (judged, mask);
+    if (candidate == current)
+        return current;
+
+    if (allowed (current, mask) && std::abs (judged - (double) candidate) + hysteresis >= std::abs (judged - (double) current))
+        return current;
+
+    int next = candidate;
+    if (ahead > 0.0)
+    {
+        const int further = nearestNote (ahead, mask);
+        const int direction = candidate > current ? 1 : -1;
+        if ((further - candidate) * direction > 0 && std::abs (ahead - (double) further) < 0.45)
+            next = further;
+    }
+
+    return next;
+}
+
 /** Variation du vibrato créé : chaque cycle a sa durée et son ampleur, un peu différentes. */
 void PitchCorrector::varyVibrato() noexcept
 {
@@ -202,7 +233,7 @@ void PitchCorrector::varyVibrato() noexcept
     vibDepthScale = 1.0 + 0.35 * r2;
 }
 
-PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz, double dt, const CorrectorParams& p) noexcept
+PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz, double dt, const CorrectorParams& p, double aheadHz) noexcept
 {
     if (! voiced || frequencyHz <= 0.0)
     {
@@ -216,6 +247,13 @@ PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz,
     const double pitch = 69.0 + 12.0 * std::log2 (frequencyHz / p.a4);
     const double wanted = pitch + (double) p.transpose;
 
+    // SNAP : 1 à Retune 1 ms et en dessous, 0 à 5 ms et au-dessus. extreme : 0 à Retune 0, 1 à -3.
+    const double retune = (double) p.retuneMs;
+    const double snap = 1.0 - smoothStep (snapFrom, snapTo, retune);
+    const double extreme = std::clamp (-retune / 3.0, 0.0, 1.0);
+    // La voix un peu plus loin (HQ) ; en dessous de 0, la décision s'y avance d'autant.
+    const double ahead = aheadHz > 0.0 ? 69.0 + 12.0 * std::log2 (aheadHz / p.a4) + (double) p.transpose : 0.0;
+
     if (! active)
     {
         // Nouvelle phrase : on repart de la voix telle qu'elle arrive. La
@@ -223,8 +261,9 @@ PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz,
         // la note, comme chez Auto-Tune ; à 0, la note est juste d'emblée.
         active = true;
         target = nearestNote (wanted, p.noteMask);
+        snapTarget = shownNote = target;
         held = 0.0;
-        quick = wanted;
+        quick = fast = wanted;
         recentIndex = recentCount = 0;
         resetCentre (wanted);
         shiftA = shift = 0.0;
@@ -244,6 +283,18 @@ PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz,
     quick += followHz (dt, quickHz) * (wanted - quick);
     updateCentre (quick, dt);
 
+    // La décision de note de SNAP et de HARD TUNE regarde une mesure moins lissée (le lissage retarde d'autant la
+    // bascule) : 25 Hz -> 100 Hz en SNAP, 60 Hz au moins en HARD TUNE, et plus aucun lissage à -3 ; avancée vers la
+    // mesure d'avance en dessous de 0. Le suivi des notes (centre, vibrato, glissés) garde `quick`.
+    const double fastHz = std::max (p.hard ? hardQuickHz : 0.0, quickHz + (snapQuickHz - quickHz) * snap);
+    const double fastBefore = fast;
+    fast += followHz (dt, fastHz) * (wanted - fast);
+    fast += extreme * (wanted - fast);
+    // La mesure d'avance (brute) n'est prise que si elle est plus loin dans le sens où va la voix : au milieu d'un
+    // saut elle peut encore traîner derrière la mesure affinée, et l'anticipation retarderait alors la bascule.
+    const bool aheadLeads = ahead > 0.0 && std::abs (ahead - fast) < 7.0 && (ahead - fast) * (fast - fastBefore) > 0.0;
+    const double judgedSnap = aheadLeads ? fast + extreme * (ahead - fast) : fast;
+
     const double vibrato = createdVibrato (dt, p.created);
 
     // Note ignorée : la voix passe telle quelle tant que c'est d'elle qu'elle est le plus près (le vibrato créé
@@ -251,6 +302,7 @@ PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz,
     if (p.hard && skipped (quick, p.skipMask))
     {
         shiftA = shift = 0.0;
+        snapTarget = shownNote = target;
         return finish (pitch, wanted + vibrato, 0.0f);
     }
 
@@ -258,7 +310,15 @@ PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz,
     {
         // La note se juge sur la voix à peine lissée, et la sortie est la note
         // elle-même : plate, et le saut se fait d'un coup.
-        chooseNote (quick, hardHysteresis, p.noteMask);
+        const int picked = pickSnapNote (target, judgedSnap, ahead, hardHysteresis + (extremeHysteresis - hardHysteresis) * extreme, p.noteMask);
+        if (picked != target)
+        {
+            target = picked;
+            held = 0.0;
+            vibTime = vibPhase = 0.0;
+            varyVibrato();
+        }
+        snapTarget = shownNote = target;
 
         // Garde la correction prête : repasser en accordage classique se fait sans saut.
         shiftA = shift = (double) target - wanted;
@@ -362,14 +422,38 @@ PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz,
 
     // La note se choisit sur le centre de la voix (vibrato ôté) : un vibrato
     // large sur une note un peu fausse ne fait pas sauter la correction d'une
-    // note à l'autre. Pendant un glissé, sur la voix elle-même.
+    // note à l'autre. Pendant un glissé, sur la voix elle-même. C'est aussi le
+    // choix qui sert au suivi des notes (centre, glissés, vibrato), même en SNAP.
     chooseNote (gliding ? quick : centre, naturalHysteresis, p.noteMask);
+
+    // SNAP choisit à part la note qu'il fait entendre. À 0 : sur le centre de la note, et pendant un mouvement sur la
+    // voix à peine lissée (avec une marge qui compte l'ampleur de son vibrato : une note tenue au large vibrato ne saute
+    // pas d'une note à l'autre à chaque cycle). En dessous de 0 : toujours sur la voix elle-même, avancée vers la mesure
+    // d'avance, avec une marge qui fond (comme HARD TUNE) : une attaque par en dessous bascule dès le milieu passé.
+    if (snap > 0.0)
+    {
+        // ... ou dès que la voix est nettement plus loin du centre que son vibrato (un saut, sans attendre qu'il soit
+        // reconnu comme un glissé).
+        const bool leapt = std::abs (fast - centre) > std::max (0.5, 1.25 * vibratoSwing + 0.15);
+        const bool direct = gliding || leapt || extreme > 0.0;
+        const double margin = snapHysteresis + (extremeHysteresis - snapHysteresis) * extreme
+                            + (gliding && ! leapt ? (1.0 - extreme) * std::min (vibratoSwing, 0.5) : 0.0);
+        snapTarget = pickSnapNote (snapTarget, direct ? judgedSnap : centre, direct ? ahead : 0.0, margin, p.noteMask);
+    }
+    else
+    {
+        snapTarget = target;
+    }
 
     const double toNote = (double) target - voice;
     const bool ignored = skipped (gliding ? quick : centre, p.skipMask);
     double aim = ignored ? 0.0 : flexWeight (toNote, p.flex) * toNote;
 
-    if (gliding)
+    // SNAP : la sortie vise sa note à tout instant, glissés compris (la voix saute d'une note à l'autre).
+    const double toSnap = (double) snapTarget - voice;
+    const double snapAim = ignored ? 0.0 : flexWeight (toSnap, p.flex) * toSnap;
+
+    if (gliding && snap < 1.0)
     {
         // Tant que la voix accélère, elle garde la correction de la note
         // quittée : la sortie glisse exactement comme elle. Un glissé chanté
@@ -399,13 +483,17 @@ PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz,
         aim = glideHold + progress * (landing - glideHold);
     }
 
+    aim += snap * (snapAim - aim);
+
     // Retune Speed : temps pour atteindre la note (90 % du chemin), par deux
     // pôles en cascade. Humanize l'allonge sur la partie tenue des notes longues.
     // Pendant un glissé, la correction rejoint vite sa valeur figée ; juste
     // après l'arrivée, elle ne reprend jamais d'un coup.
     const double sustain = smoothStep (sustainFrom, sustainTo, held);
     const double retuneMs = (double) p.retuneMs * (1.0 + humanizeSlowdown * (double) p.humanize * sustain);
-    const double tauMs = gliding ? releaseMs : std::max (0.26 * retuneMs, resumeTime < resumeSeconds ? resumeMs : 0.0);
+    // En SNAP, ni reprise progressive après un glissé ni valeur figée : le temps de Retune seul (0 = d'un coup).
+    const double tauNatural = gliding ? releaseMs : std::max (0.26 * retuneMs, resumeTime < resumeSeconds ? resumeMs : 0.0);
+    const double tauMs = snap * 0.26 * std::max (0.0, retuneMs) + (1.0 - snap) * tauNatural;
     const double alpha = follow (dt, tauMs);
     shiftA += alpha * (aim - shiftA);
     shift += alpha * (shiftA - shift);
@@ -413,8 +501,10 @@ PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz,
     // À Retune 0 la note est imposée exactement (sans la gigue de la mesure) ;
     // dès que la correction prend du temps, la voix garde ses micro-variations.
     // Pendant un glissé, et le temps de la reprise, la voix garde les siennes.
-    const double resumed = gliding || ignored ? 0.0 : smoothStep (0.0, resumeSeconds, resumeTime);
-    const float pin = (float) (resumed * (1.0 - smoothStep (0.5, 4.0, retuneMs)) * smoothStep (0.9, 0.999, flexWeight (toNote, p.flex)));
+    const double resumedNatural = gliding || ignored ? 0.0 : smoothStep (0.0, resumeSeconds, resumeTime);
+    const double resumed = ignored ? 0.0 : snap + (1.0 - snap) * resumedNatural;
+    const float pin = (float) (resumed * (1.0 - smoothStep (0.5, 4.0, retuneMs)) * smoothStep (0.9, 0.999, flexWeight (snap >= 0.5 ? toSnap : toNote, p.flex)));
+    shownNote = snap >= 0.5 ? snapTarget : target;
     return finish (pitch, voice + shift + vibrato, pin);
 }
 
@@ -524,7 +614,7 @@ PitchCorrector::Output PitchCorrector::finish (double pitch, double outMidi, flo
 {
     lastIn = (float) pitch;
     lastOut = (float) outMidi;
-    lastNote = (float) target;
+    lastNote = (float) shownNote;
     return { true, lastIn, lastOut, pin, lastNote, (float) vibShapeNow };
 }
 

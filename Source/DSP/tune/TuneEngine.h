@@ -190,6 +190,7 @@ private:
 
     void analyseFrame() noexcept;
     Raw smoothedRaw (std::int64_t index) const noexcept;
+    Raw sharpenedRaw (std::int64_t index) const noexcept;
     void emitControl (const Raw&) noexcept;
 
     void advanceMarks() noexcept;
@@ -213,6 +214,7 @@ private:
 
     bool measureRecentPeriod (double guess, double& period, double& centreTime) const noexcept;
     float periodSlope() const noexcept;
+    double aheadFrequency() const noexcept;
     bool measureForwardPeriod (double position, double guess, double& period) const noexcept;
     double energyPeak (std::int64_t from, int span, int box) const noexcept;
     double centreOnPulse (double source, double period, double limit, bool reseed) const noexcept;

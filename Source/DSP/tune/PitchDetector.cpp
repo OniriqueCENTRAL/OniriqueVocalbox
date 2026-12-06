@@ -40,6 +40,11 @@ namespace
     // Voix qui a bougé : creux de l'instant au moins deux fois plus net que celui suivi.
     constexpr float movedRatio = 0.5f;
 
+    // Grand saut hors de la plage suivie : un creux franc (sous leapLimit), bien plus net que tout ce qui reste
+    // dans la plage suivie (au moins 2,5 fois, plus un plancher).
+    constexpr float leapLimit = 0.10f, leapMargin = 3.0f, leapFloor = 0.04f;
+    constexpr float equalRatioLeap = 0.35f, equalFloorLeap = 0.02f;
+
     int orderFor (int length) noexcept
     {
         int order = 1;
@@ -103,6 +108,63 @@ void PitchDetector::reset() noexcept
     rivalCount = 0;
     framesSinceOnset = 0;
     lastDip = 0.0f;
+    leapSeen = 0.0f;
+}
+
+/** Le creux le plus net de la mesure de l'instant, s'il est hors de la plage suivie [lo, hi], nettement plus profond que
+    tout ce qu'elle a dans cette plage, et sans rapport d'octave (x2, x3, /2, /3) avec la note suivie. -1 sinon. */
+int PitchDetector::leapTarget (int lo, int hi) const noexcept
+{
+    int best = -1;
+    float bestValue = 2.0f, inRange = 2.0f;
+    for (int tau = tauMin; tau < tauMax; ++tau)
+    {
+        if (! (cmnd[(size_t) tau] <= cmnd[(size_t) tau - 1] && cmnd[(size_t) tau] <= cmnd[(size_t) tau + 1]))
+            continue;
+        if (tau >= lo && tau <= hi)
+            inRange = std::min (inRange, cmnd[(size_t) tau]);
+        else if (cmnd[(size_t) tau] < bestValue)
+        {
+            bestValue = cmnd[(size_t) tau];
+            best = tau;
+        }
+    }
+
+    if (best < 0 || bestValue > leapLimit || bestValue * leapMargin + leapFloor > inRange)
+        return -1;
+
+    // la plus courte des périodes aussi nettes (comme à l'attaque) : pas un multiple de la vraie
+    const float level = bestValue * (1.0f + equalRatioLeap) + equalFloorLeap;
+    for (int tau = tauMin; tau < tauMax; ++tau)
+    {
+        if ((tau < lo || tau > hi) && cmnd[(size_t) tau] <= level && cmnd[(size_t) tau] <= cmnd[(size_t) tau - 1] && cmnd[(size_t) tau] <= cmnd[(size_t) tau + 1])
+        {
+            best = tau;
+            break;
+        }
+    }
+
+    const float ratio = std::log2 ((float) best / lastTau);
+    for (const float harmonic : { 1.0f, 1.5849625f, 2.0f })
+        if (std::abs (std::abs (ratio) - harmonic) < 0.12f)
+            return -1;
+
+    return best;
+}
+
+/** Un grand saut ne compte que vu deux mesures de suite au même endroit (à un quart de ton près) : sur une voix
+    bruitée, un creux isolé ne fait pas changer de note. */
+int PitchDetector::confirmedLeap (int leap) noexcept
+{
+    if (leap < 0)
+    {
+        leapSeen = 0.0f;
+        return -1;
+    }
+
+    const bool same = leapSeen > 0.0f && std::abs (std::log2 ((float) leap / leapSeen)) < 0.03f;
+    leapSeen = (float) leap;
+    return same ? leap : -1;
 }
 
 PitchDetector::Result PitchDetector::analyse (const float* ring, int mask, std::int64_t end) noexcept
@@ -257,9 +319,24 @@ PitchDetector::Result PitchDetector::analyse (const float* ring, int mask, std::
             tracked = moved;
             trackedValue = movedValue;
         }
+        else if (const int leap = confirmedLeap (leapTarget (lo, hi)); leap >= 0)
+        {
+            // Grand saut (au-delà de la plage suivie, mais ni une octave ni une quinte de l'octave : pas une erreur
+            // d'harmonique) : la mesure de l'instant le voit net, on y va tout de suite au lieu de tenir l'ancienne
+            // note le temps de la perdre (une douzaine de ms sur un saut de quarte en rap).
+            std::copy (cmnd.begin(), cmnd.begin() + tauMax + 1, evidence.begin());
+            pick = leap;
+            weakFrames = 0;
+            rivalCount = 0;
+            framesSinceOnset = 0;
+        }
 
         bool keep = false;
-        if (trackedValue < stayLimit)
+        if (pick >= 0)
+        {
+            // saut déjà décidé
+        }
+        else if (trackedValue < stayLimit)
         {
             keep = true;
             weakFrames = 0;

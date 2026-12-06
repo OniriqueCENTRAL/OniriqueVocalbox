@@ -369,7 +369,13 @@ void OniriqueVocalBoxAudioProcessor::habitTick (bool now)
                         }
                         break;
                     case modules::deess:    x.d += d (ids::deessAmt); break;
-                    case modules::tuner:    x.t += std::log2 ((b (ids::tuneRetune) + 1.0f) / (n (ids::tuneRetune) + 1.0f)); break;
+                    case modules::tuner:
+                    {
+                        // l'échelle du Retune : log2 (ms + 1), et sous 0 chaque cran (-1, -2, -3) compte pour un pas de plus
+                        auto level = [] (float v) { return v < 0.0f ? v : std::log2 (v + 1.0f); };
+                        x.t += level (b (ids::tuneRetune)) - level (n (ids::tuneRetune));
+                        break;
+                    }
                     case modules::preamp:   x.g += d (ids::preampGain) / 6.0f; break;
                     case modules::sat:      x.g += d (ids::drive); break;
                     case modules::debreath: x.r += d (ids::dbrReduction); break;

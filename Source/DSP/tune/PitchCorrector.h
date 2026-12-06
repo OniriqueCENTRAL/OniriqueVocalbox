@@ -22,7 +22,7 @@ struct VibratoParams
 
 struct CorrectorParams
 {
-    float retuneMs = 20.0f;      // temps pour amener la voix sur la note (0 = immédiat)
+    float retuneMs = 20.0f;      // temps pour amener la voix sur la note (0 = immédiat ; -1 à -3 : accroche anticipée, voir SNAP)
     float flex = 0.0f;           // 0..1 : ne corrige qu'à l'approche de la note
     float humanize = 0.0f;       // 0..1 : correction plus lente sur la partie tenue des notes longues
     float vibrato = 0.0f;        // -1..1 : atténue ou accentue le vibrato naturel
@@ -48,6 +48,15 @@ struct CorrectorParams
     - Humanize allonge ce temps sur la partie tenue des notes longues.
     - Flex-Tune ne corrige que lorsque la voix s'approche de la note.
     - Natural Vibrato agrandit ou réduit le vibrato de la voix avant correction.
+
+    SNAP (Retune de 0 à quelques ms) : l'effet autotune franc. La sortie est la
+    note elle-même, plate, à tout instant : plus de glissé suivi ni de reprise
+    progressive ; d'une note à l'autre elle saute d'un coup, sur la voix à peine
+    lissée. Entre 1 et 5 ms on repasse en douceur au comportement naturel.
+    En dessous de 0 (jusqu'à -3) : plus aucun lissage ni marge sur la décision de
+    note, et la décision regarde la voix quelques ms plus loin (la mesure d'avance
+    du mode HQ) : la bascule tombe sur le premier cycle de la nouvelle note, voire
+    juste avant, et une note traversée en chemin n'est jamais jouée.
 
     Hard Tune : la sortie est exactement la note de la gamme, plate, et passe
     d'une note à l'autre d'un coup, sans glissé, dès que la voix franchit le
@@ -82,19 +91,23 @@ public:
     };
 
     void reset() noexcept;
-    Output process (bool voiced, double frequencyHz, double dt, const CorrectorParams&) noexcept;
+    /** aheadHz : la hauteur de la voix quelques ms plus loin, quand le moteur la connaît déjà (HQ), sinon 0. */
+    Output process (bool voiced, double frequencyHz, double dt, const CorrectorParams&, double aheadHz = 0.0) noexcept;
 
     static int nearestNote (double midi, std::uint16_t mask) noexcept;
 
 
 private:
     void chooseNote (double judged, double hysteresis, std::uint16_t mask) noexcept;
+    static int pickSnapNote (int current, double judged, double ahead, double hysteresis, std::uint16_t mask) noexcept;
     double createdVibrato (double dt, const VibratoParams&) noexcept;
     Output finish (double pitch, double outMidi, float pin) noexcept;
 
     bool active = false;
     double silentFor = 1.0e9;
     int target = 0;
+    int snapTarget = 0;          // la note que fait entendre SNAP (Retune 0 et en dessous)
+    int shownNote = 0;           // la note visée annoncée (affichage, vocodeur)
     double held = 0.0;           // depuis quand la note visée n'a pas changé
 
     void resetCentre (double pitch) noexcept;
@@ -102,6 +115,7 @@ private:
     void varyVibrato() noexcept;
 
     double quick = 0.0;          // hauteur à peine lissée (gigue du détecteur ôtée)
+    double fast = 0.0;           // ... moins lissée encore : la décision de note de SNAP et HARD TUNE
 
     // Centre de la note (vibrato ôté) : moyenne de la voix sur une période de
     // vibrato, repartie de zéro dès que la voix s'en écarte trop pour que ce

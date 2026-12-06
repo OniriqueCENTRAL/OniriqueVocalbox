@@ -324,7 +324,7 @@ void TuneEngine::setParams (const EngineParams& p) noexcept
 {
     params = p;
     params.inputType = clampType (p.inputType);
-    params.retuneMs = clean (p.retuneMs, 0.0f, 2000.0f, 20.0f);
+    params.retuneMs = clean (p.retuneMs, -3.0f, 2000.0f, 20.0f);
     params.flex = clean (p.flex, 0.0f, 1.0f, 0.0f);
     params.humanize = clean (p.humanize, 0.0f, 1.0f, 0.0f);
     params.vibrato = clean (p.vibrato, -1.0f, 1.0f, 0.0f);
@@ -358,7 +358,7 @@ void TuneEngine::setParams (const EngineParams& p) noexcept
 
     detector.setTracking (params.tracking);
     vocoder.setVoicing (params.vocoderVoicing, params.harmonyMask);
-    vocoder.setGlide ((double) params.retuneMs / 2500.0);
+    vocoder.setGlide (std::max (0.0, (double) params.retuneMs) / 2500.0);
 
     if (! prepared)
     {
@@ -559,8 +559,32 @@ void TuneEngine::analyseFrame() noexcept
     }
     else if (rawCount > smoothFrames)
     {
-        emitControl (smoothedRaw (rawCount - 1 - smoothFrames));
+        emitControl (sharpenedRaw (rawCount - 1 - smoothFrames));
     }
+}
+
+/** Mode HQ, accordage franc (SNAP, Retune sous 5 ms, ou HARD TUNE) : là où la voix bouge, la mesure du détecteur
+    (plusieurs cycles, plus la mémoire de la note) étale un saut de note sur une douzaine de ms, et la sortie passerait
+    par des hauteurs intermédiaires. On la remplace alors par la période du cycle même, mesurée de part et d'autre de
+    l'instant décrit (le son est déjà là) : la bascule tombe au cycle près. Sur une note tenue, rien ne change. */
+TuneEngine::Raw TuneEngine::sharpenedRaw (std::int64_t index) const noexcept
+{
+    Raw out = smoothedRaw (index);
+    if (! out.voiced || ! (correctorParams.hard || params.retuneMs < 5.0f))
+        return out;
+
+    const Raw& before = rawAt (index - 1);
+    const Raw& after = rawAt (index + 1);
+    const auto moved = [&out] (const Raw& r) { return r.voiced && r.period > 0.0f && std::abs (std::log2 (r.period / out.period)) > 0.008f; };
+    if (index < 1 || ! (moved (before) || moved (after)))
+        return out;
+
+    double period = out.period;
+    if (measureForwardPeriod (out.time - 0.5 * (double) out.period, (double) out.period, period)
+        && std::abs (std::log2 (period / (double) out.period)) < 0.15)
+        out.period = (float) period;
+
+    return out;
 }
 
 /** Mode HQ : une mesure n'est validée qu'une fois ses voisines connues, ce
@@ -611,7 +635,7 @@ void TuneEngine::emitControl (const Raw& raw) noexcept
 {
     const double dt = (double) hopFs / fs;
     const double frequency = raw.voiced && raw.period > 0.0f ? fs / (double) raw.period : 0.0;
-    auto out = corrector.process (raw.voiced, frequency, dt, correctorParams);
+    auto out = corrector.process (raw.voiced, frequency, dt, correctorParams, aheadFrequency());
     if (! params.correct && out.voiced)
     {
         // PITCHER : on ne corrige rien, on décale la voix telle qu'elle est (ou on la fige sur la première note de la phrase)
@@ -653,6 +677,23 @@ void TuneEngine::emitControl (const Raw& raw) noexcept
         frame.voiced = out.voiced;
         displayWrite.store (next, std::memory_order_release);
     }
+}
+
+/** HQ : la hauteur de la voix quelques ms après la mesure qu'on valide (les mesures d'avance du lissage), pour que
+    SNAP et HARD TUNE voient où elle va. Deux mesures d'avance qui s'accordent (à 60 cents près), sinon la plus proche
+    seule ; 0 si on ne sait pas (LIVE, consonne). */
+double TuneEngine::aheadFrequency() const noexcept
+{
+    if (! hq || rawCount < 2)
+        return 0.0;
+
+    const Raw& last = rawAt (rawCount - 1);
+    const Raw& near = rawAt (rawCount - 2);
+    if (near.voiced && near.period > 0.0f && last.voiced && last.period > 0.0f && std::abs (std::log2 (last.period / near.period)) < 0.05f)
+        return fs / (double) last.period;
+    if (near.voiced && near.period > 0.0f)
+        return fs / (double) near.period;
+    return 0.0;
 }
 
 /** Pente récente de la hauteur (log2 de la période, par échantillon), par

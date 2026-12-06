@@ -48,6 +48,9 @@ public:
     int getMaxLag() const noexcept { return tauMax; }
 
 private:
+    int leapTarget (int lo, int hi) const noexcept;
+    int confirmedLeap (int leap) noexcept;
+
     double analysisRate = 24000.0;
     int worstTau = 0;
     int tauMin = 2, tauMax = 2, window = 2;
@@ -65,6 +68,7 @@ private:
     int rivalCount = 0;
     int framesSinceOnset = 0;
     float lastDip = 0.0f;
+    float leapSeen = 0.0f;     // grand saut vu à la mesure précédente (période), 0 = aucun
 };
 
 } // namespace onirique::tune

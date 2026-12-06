@@ -729,9 +729,17 @@ inline void addParams (std::vector<std::unique_ptr<juce::RangedAudioParameter>>&
         // les gammes d'ONIRIQUE TUNER, dans le même ordre (DSP/tune/Scales.h)
         StringArray { "Chromatic", "Major", "Minor", "Harmonic Minor", "Melodic Minor", "Dorian", "Phrygian", "Lydian", "Mixolydian",
                       "Locrian", "Major Pentatonic", "Minor Pentatonic", "Blues", "Whole Tone", "Diminished" }, 0));
-    { NormalisableRange<float> r (0.0f, 400.0f, 0.1f); r.setSkewForCentre (40.0f);
+    // RETUNE SPEED : de -3 à 400 ms. 0 = la note d'un coup (l'effet autotune franc) ; de -1 à -3, l'accroche anticipée
+    // (plus aucun lissage ni marge, la bascule tombe sur le premier cycle de la note, voire juste avant). Le centre de la
+    // course reste à 40 ms : 0 et au-dessus gardent leur place sur le bouton.
+    { NormalisableRange<float> r (-3.0f, 400.0f, 0.1f); r.setSkewForCentre (40.0f);
       p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::tuneRetune, 1 }, "Tuner Retune Speed", r, 25.0f,
-          Attr().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return String (v, v < 10.0f ? 1 : 0) + " ms"; }))); }
+          Attr().withLabel ("ms").withStringFromValueFunction ([] (float v, int)
+          {
+              if (v < -0.05f) return String (v, 1);   // l'accroche anticipée : un cran, pas une durée
+              return String (std::max (0.0f, v), v < 10.0f ? 1 : 0) + " ms";
+          })
+          .withValueFromStringFunction ([] (const String& t) { return t.retainCharacters ("-0123456789.,").replaceCharacter (',', '.').getFloatValue(); }))); }
     p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::tuneHumanize, 1 }, "Tuner Humanize",
         NormalisableRange<float> (0.0f, 100.0f, 0.1f), 30.0f, Attr().withLabel ("%").withStringFromValueFunction (pctText)));
     p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::tuneFlex, 1 }, "Tuner Flex-Tune",

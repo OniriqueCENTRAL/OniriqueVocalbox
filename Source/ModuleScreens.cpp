@@ -298,6 +298,17 @@ protected:
     int lastWrite = -1, idle = 0;
 };
 
+// RETUNE SPEED plus marqué (factor < 1) ou plus naturel (factor > 1). Au-dessus de 0 le temps se multiplie ; à 0 et en
+// dessous (l'accroche anticipée, jusqu'à -3) on descend ou on remonte d'un cran : multiplier un négatif l'inverserait.
+float scaleRetune (float now, float factor)
+{
+    if (now > 0.0f)
+        return factor < 1.0f && now * factor < 0.5f ? 0.0f : now * factor;
+    if (factor < 1.0f)
+        return std::max (-3.0f, now - 1.0f);
+    return now < 0.0f ? std::min (0.0f, now + 1.0f) : 5.0f * factor;
+}
+
 // le dégradé braise des parties retirées (#ff6b7a -> #7a0d1c, du haut vers le bas)
 juce::ColourGradient emberFill (float y0, float y1) { return { onirique::look::emberLit, 0.0f, y0, onirique::look::emberDeep, 0.0f, y1, false }; }
 
@@ -4081,7 +4092,11 @@ private:
             if (! modules::valid (c)) continue;
             const int t = modules::typeOf (c), k = modules::instanceOf (c);
             if (t == modules::delay && r.delayMul != 1.0f) bump (ids::inst (ids::delayMix, k), r.delayMul, 0.0f, 100.0f, true);
-            if (t == modules::tuner && r.retuneMul != 1.0f) bump (ids::inst (ids::tuneRetune, k), r.retuneMul, 0.0f, 400.0f, true);
+            if (t == modules::tuner && r.retuneMul != 1.0f)
+            {
+                const auto id = ids::inst (ids::tuneRetune, k);
+                bump (id, scaleRetune (apvts.getRawParameterValue (id)->load(), r.retuneMul) - apvts.getRawParameterValue (id)->load(), -3.0f, 400.0f, false);
+            }
             if (t == modules::debreath && r.breathDb != 0.0f) bump (ids::inst (ids::dbrReduction, k), -r.breathDb, 0.0f, 30.0f, false);
         }
         processor.learnRefine (text);   // ONR Neural Learning (s'il est allumé) : la retouche en mots part avec la note du mix
@@ -4142,7 +4157,8 @@ private:
             if (const int k = instanceOf (modules::deess); k >= 0) { nudge (k, ids::deessAmt, habit.ess, false); done.add ("DE-ESSER " + signedText (habit.ess, 0) + " %"); }
         if (habit.tune != 0.0f)
             if (const int k = instanceOf (modules::tuner); k >= 0)
-            { nudge (k, ids::tuneRetune, std::pow (2.0f, -habit.tune), true); done.add (habit.tune > 0 ? utf8 ("AUTOTUNE PLUS MARQUÉ") : utf8 ("AUTOTUNE PLUS NATUREL")); }
+            { const float now = processor.apvts.getRawParameterValue (ids::inst (ids::tuneRetune, k))->load();
+              nudge (k, ids::tuneRetune, scaleRetune (now, std::pow (2.0f, -habit.tune)) - now, false); done.add (habit.tune > 0 ? utf8 ("AUTOTUNE PLUS MARQUÉ") : utf8 ("AUTOTUNE PLUS NATUREL")); }
         if (habit.grain != 0.0f)
         {
             if (const int k = instanceOf (modules::preamp); k >= 0) { nudge (k, ids::preampGain, 6.0f * habit.grain, false); done.add ("GRAIN " + signedText (habit.grain, 1)); }
