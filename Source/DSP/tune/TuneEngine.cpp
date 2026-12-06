@@ -320,6 +320,15 @@ void TuneEngine::reset() noexcept
     vocoderNow = 0.0f;
 }
 
+void TuneEngine::followFirstChannel() noexcept
+{
+    if (! prepared)
+        return;
+
+    std::copy (inRing[0].begin(), inRing[0].end(), inRing[1].begin());
+    vibratoTone[1] = vibratoTone[0];
+}
+
 void TuneEngine::setParams (const EngineParams& p) noexcept
 {
     params = p;

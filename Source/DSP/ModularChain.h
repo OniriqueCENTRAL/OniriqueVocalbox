@@ -719,11 +719,13 @@ private:
     void updateEngine (bool, bool) noexcept override { engine.setParams (params()); }
     void processEngine (float* const* ch, int numCh, int n) noexcept override
     {
-        // une voix mono sur une piste stéréo : un seul canal accordé, recopié (moitié moins de calcul) ; si la stéréo revient,
-        // le moteur repart à zéro (il n'a pas suivi le canal droit)
+        // une voix mono sur une piste stéréo : un seul canal accordé, recopié (moitié moins de calcul). Mono aussi quand les
+        // deux canaux ne diffèrent que d'un souffle (sous -80 dB, une prise « presque mono ») ; si la stéréo revient pour de
+        // bon, le canal droit reprend l'histoire du gauche. Avant, le moteur repartait à zéro à chaque retour de la stéréo et
+        // la voix se taisait le temps de sa latence (50 ms) : sur une prise presque mono, des trous en pleine phrase.
         bool same = numCh == 2;
-        for (int i = 0; i < n && same; ++i) same = ch[0][i] == ch[1][i];
-        if (! same && monoRun) engine.reset();
+        for (int i = 0; i < n && same; ++i) same = std::abs (ch[0][i] - ch[1][i]) <= 1.0e-4f;
+        if (! same && monoRun) engine.followFirstChannel();
         monoRun = same;
         engine.process (ch, same ? 1 : numCh, n);
         if (same) std::copy (ch[0], ch[0] + n, ch[1]);
@@ -791,8 +793,9 @@ private:
         // la voix d'origine, retardée de la latence du moteur, pour le MIX
         for (int c = 0; c < numCh; ++c) tmp.copyFrom (c, 0, ch[c], n);
         bool same = numCh == 2;
-        for (int s = 0; s < n && same; ++s) same = ch[0][s] == ch[1][s];
-        if (! same && monoRun) engine.reset();
+        // comme le TUNER : « presque mono » compte pour mono, et le retour de la stéréo ne coupe plus le son
+        for (int s = 0; s < n && same; ++s) same = std::abs (ch[0][s] - ch[1][s]) <= 1.0e-4f;
+        if (! same && monoRun) engine.followFirstChannel();
         monoRun = same;
         engine.process (ch, same ? 1 : numCh, n);
         if (same) std::copy (ch[0], ch[0] + n, ch[1]);

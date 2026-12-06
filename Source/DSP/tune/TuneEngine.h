@@ -87,6 +87,9 @@ public:
 
     void prepare (double sampleRate);
     void reset() noexcept;
+    /** Une voix mono était accordée sur le seul canal gauche, puis la stéréo revient : le canal droit reprend l'histoire
+        du gauche (les deux étaient pareils), sans rien oublier de la voix ni couper le son. */
+    void followFirstChannel() noexcept;
     void setParams (const EngineParams&) noexcept;
 
     int getLatencySamples() const noexcept { return latency; }

@@ -1863,6 +1863,67 @@ void testRoughVoice (double fs)
     }
 }
 
+/** Prise « presque mono » (6 décembre, « HYPNO ») : la voix est accordée sur le seul canal gauche tant que les deux
+    canaux sont pareils, puis la stéréo revient. Le moteur repartait à zéro et la voix se taisait le temps de sa latence
+    (50 ms en pleine phrase) ; maintenant le canal droit reprend l'histoire du gauche et rien ne s'entend. */
+void testMonoToStereo (double fs)
+{
+    const VoiceModel model (fs);
+    const auto voice = roughVoice (model, 1.0, [] (double t) { return 57.0 + 0.3 * std::sin (2.0 * pi * 1.3 * t); },
+                                   [] (double t) { return std::min (1.0, std::min (t / 0.02, (1.0 - t) / 0.02)); },
+                                   [] (double) { return 0.0005; }, [] (double) { return 0.0; });
+    std::printf ("\n[X5] Prise presque mono : la stereo revient en pleine phrase (0,5 s)\n");
+    std::printf ("    reprise          plus long silence sur la voix, gauche / droite\n");
+
+    for (int way = 0; way < 2; ++way)
+    {
+        EngineParams p;
+        p.hq = true;
+        p.retuneMs = 0.0f;
+        p.noteMask = pitchClassMask (scales[1].mask, 4);
+        TuneEngine engine;
+        engine.setParams (p);
+        engine.prepare (fs);
+        const int latency = engine.getLatencySamples();
+
+        std::vector<float> left (voice.size() + (size_t) latency, 0.0f), right;
+        std::copy (voice.begin(), voice.end(), left.begin());
+        right = left;
+        const size_t switchAt = (size_t) (0.5 * fs) / 512 * 512;
+        bool monoRun = true;
+        for (size_t pos = 0; pos < left.size(); pos += 512)
+        {
+            const int n = (int) std::min ((size_t) 512, left.size() - pos);
+            float* ch[2] = { left.data() + pos, right.data() + pos };
+            const bool same = pos < switchAt;
+            if (! same && monoRun)
+            {
+                if (way == 0) engine.reset();
+                else engine.followFirstChannel();
+            }
+            monoRun = same;
+            engine.process (ch, same ? 1 : 2, n);
+            if (same) std::copy (ch[0], ch[0] + n, ch[1]);
+        }
+
+        // le plus long passage muet de la sortie là où la voix chante (0,1 à 0,9 s)
+        const auto longestSilence = [&] (const std::vector<float>& y)
+        {
+            int run = 0, longest = 0;
+            for (size_t i = (size_t) (0.1 * fs); i < (size_t) (0.9 * fs); ++i)
+            {
+                run = std::abs (y[i + (size_t) latency]) < 1.0e-6f ? run + 1 : 0;
+                longest = std::max (longest, run);
+            }
+            return 1000.0 * (double) longest / fs;
+        };
+        const double l = longestSilence (left), r = longestSilence (right);
+        std::printf ("    %s    %5.1f ms / %5.1f ms\n", way == 0 ? "remise a zero" : "canal repris ", l, r);
+        if (way == 1)
+            check (l < 1.0 && r < 1.0, "le retour de la stereo ne doit jamais couper la voix");
+    }
+}
+
 //==============================================================================
 //  Pannes : tout ce qu'un hôte ou un utilisateur peut infliger au moteur
 //==============================================================================
@@ -2835,6 +2896,9 @@ int main (int argc, char** argv)
 
         if (wanted ("vocodeur"))
             testVocoder (fs);
+
+        if (wanted ("robustesse") || only == "stereo")
+            testMonoToStereo (fs);
 
         if (wanted ("pannes"))
             testFaults (fs);
