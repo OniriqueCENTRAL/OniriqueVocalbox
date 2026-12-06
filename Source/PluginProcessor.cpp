@@ -24,6 +24,7 @@ OniriqueVocalBoxAudioProcessor::OniriqueVocalBoxAudioProcessor()
     learnPool.addJob ([this] { sendPendingFromDisk(); });
     apvts.state.setProperty ("preset", "Init", nullptr);   // l'état de départ : les valeurs par défaut
     vocalbox::importOldUserPresets (presets);
+    checkOptobox();
     startTimerHz (10);
 }
 
@@ -394,8 +395,20 @@ void OniriqueVocalBoxAudioProcessor::habitTick (bool now)
     catch (...) {}   // un fichier illisible ne doit jamais gêner le plugin
 }
 
+// OPTOBOX, l'extension : allumée si ONIRIQUE OPTOBOX est activé ici (acheté ou dans l'abonnement), relu toutes les 2 s
+void OniriqueVocalBoxAudioProcessor::checkOptobox()
+{
+    bool owned = optoboxLicense.status().exportsClean();
+   #if ONIRIQUE_UI_TEST
+    // essais locaux : ONIRIQUE_UI_OPTOBOX=1 (possédé) ou 0 (cadenassé)
+    if (const auto e = juce::SystemStats::getEnvironmentVariable ("ONIRIQUE_UI_OPTOBOX", {}); e.isNotEmpty()) owned = e == "1";
+   #endif
+    onirique::modules::optoboxOwned.store (owned, std::memory_order_relaxed);
+}
+
 void OniriqueVocalBoxAudioProcessor::timerCallback()
 {
+    if (++optoboxTicks >= 20) { optoboxTicks = 0; checkOptobox(); }
     habitTick (false);
     // l'apprentissage : sans note au bout de 10 minutes, le mix part avec ses seules retouches
     if (learnPending() && juce::Time::getMillisecondCounterHiRes() * 0.001 - learnAt > 600.0) learnSend (0);
@@ -412,6 +425,8 @@ void OniriqueVocalBoxAudioProcessor::timerCallback()
 void OniriqueVocalBoxAudioProcessor::prepareToPlay (double sr, int)
 {
     license.refresh();   // beaucoup de DAW rappellent prepareToPlay juste avant un export
+    optoboxLicense.refresh();
+    checkOptobox();
 
     // Toute l'allocation se fait ici ; processBlock n'alloue rien.
     currentRate = sr;

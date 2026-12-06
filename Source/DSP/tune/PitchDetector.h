@@ -50,6 +50,7 @@ public:
 private:
     int leapTarget (int lo, int hi) const noexcept;
     int confirmedLeap (int leap) noexcept;
+    int cleanFraction (int tracked, int lo) const noexcept;
 
     double analysisRate = 24000.0;
     int worstTau = 0;

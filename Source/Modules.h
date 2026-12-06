@@ -17,7 +17,7 @@ enum Type
 {
     gate = 0, noise, plosive, reso, deess, peq, analog, sat, fet, opto, multi, parallel,
     doubler, chorus, flanger, phone, delay, reverb, creative,
-    preamp, cl1b,   // ajoutés à la fin : les codes des anciennes chaînes ne changent pas
+    preamp, cl1b,   // ajoutés à la fin : les codes des anciennes chaînes ne changent pas (cl1b : l'extension OPTOBOX)
     tuner, declick, debreath, dereverb,
     pitcher,
     numTypes
@@ -59,7 +59,7 @@ inline const Info& info (int type)
         { "REVERB",   "REVERB",           "Room, plates, hall, shimmer",               3, host,        ids::reverbOn },
         { "CREATIVE", "CREATIVE FX",      "Doubleur, chorus, flanger, phone",          3, host,        ids::creativeOn },
         { "PREAMP",   "PREAMP N73",       "Préampli micro ou ligne, grain de console", 1, oversampled, ids::preampOn },
-        { "CL1B",     "CL1B OPTO",        "Optique à lampe : crêtes tenues en douceur", 2, oversampled, ids::cl1bOn },
+        { "OPTOBOX",  "OPTOBOX",          "Optique à lampe : crêtes tenues en douceur", 2, oversampled, ids::cl1bOn },
         { "TUNER",    "ONIRIQUE TUNER",   "Autotune naturel ou effet robot",          1, host,        ids::tuneOn },
         { "DE-CLICK", "DE-CLICK",         "Clics de bouche, salive, lèvres",           0, host,        ids::dclkOn },
         { "BREATH",   "DE-BREATH",        "Respirations baissées, pas coupées",        0, host,        ids::dbrOn },
@@ -111,7 +111,7 @@ inline const std::vector<juce::String>& paramIds (int type)
         add (preamp, { ids::preampOn, ids::preampMic, ids::preampGain, ids::preampOutput });
         add (cl1b, { ids::cl1bOn, ids::cl1bThreshold, ids::cl1bRatio, ids::cl1bAttack, ids::cl1bRelease, ids::cl1bGain, ids::cl1bMix });
         add (tuner, { ids::tuneOn, ids::tuneKey, ids::tuneScale, ids::tuneRetune, ids::tuneHumanize, ids::tuneFlex, ids::tuneVibrato,
-                      ids::tuneFormant, ids::tuneVoice, ids::tuneHard, ids::tuneMix });
+                      ids::tuneVoice, ids::tuneMix });
         add (declick, { ids::dclkOn, ids::dclkSens, ids::dclkAmount, ids::dclkListen });
         add (debreath, { ids::dbrOn, ids::dbrReduction, ids::dbrSens, ids::dbrListen });
         add (dereverb, { ids::drvOn, ids::drvAmount, ids::drvTail, ids::drvAuto, ids::drvListen });
@@ -133,12 +133,22 @@ inline bool valid (int c) noexcept { return c > 0 && c <= numTypes * kInstances;
 inline bool inCreative (int type) noexcept { return type == doubler || type == chorus || type == flanger || type == phone; }
 inline bool inPicker (int type) noexcept { return type != creative; }
 
+/*  OPTOBOX : une extension. Le module (le moteur d'ONIRIQUE OPTOBOX, l'ancien CL1B) n'agit que si ONIRIQUE OPTOBOX est
+    activé sur cette machine dans ONIRIQUE CENTRAL (acheté, ou dans l'abonnement). Sinon il reste dans la chaîne, cadenassé,
+    et laisse passer la voix sans y toucher : un projet qui l'a garde ses réglages et le retrouve dès l'activation.
+    Le processeur relit la licence d'OPTOBOX toutes les quelques secondes (hors du fil audio). */
+inline std::atomic<bool> optoboxOwned { false };
+inline bool isExtension (int type) noexcept { return type == cl1b; }
+inline bool locked (int type) noexcept { return isExtension (type) && ! optoboxOwned.load (std::memory_order_relaxed); }
+inline const char* extensionOf (int type) noexcept { return isExtension (type) ? "ONIRIQUE OPTOBOX" : ""; }
+
 /*  Un module lu par son nom dans une chaîne enregistrée (bibliothèque CHAÎNES, MON PROFIL, cerveau d'AUTO MIX, retours
     ONR Neural Learning) : le nom d'aujourd'hui, ou celui d'avant le 22/11/2026 (« 1176 FET » est devenu F76 FET,
-    « LA-2A OPTO » L2A OPTO). -1 : inconnu. */
+    « LA-2A OPTO » L2A OPTO), ou d'avant le 06/12/2026 (« CL1B OPTO » est devenu OPTOBOX). -1 : inconnu. */
 inline int typeFromName (const juce::String& n)
 {
     for (int t = 0; t < numTypes; ++t) if (n.equalsIgnoreCase (info (t).name)) return t;
+    if (n.equalsIgnoreCase ("CL1B OPTO") || n.equalsIgnoreCase ("CL1B")) return cl1b;
     if (n.equalsIgnoreCase ("1176 FET") || n.equalsIgnoreCase ("1176")) return fet;
     if (n.equalsIgnoreCase ("LA-2A OPTO") || n.equalsIgnoreCase ("LA-2A") || n.equalsIgnoreCase ("LA2A")) return opto;
     return -1;

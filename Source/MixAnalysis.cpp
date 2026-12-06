@@ -648,14 +648,16 @@ void applyArtist (Hints& h, const ArtistStyle& a)
     if ((bool) x.getProperty ("controlled", false)) h.controlled = true;
     if ((bool) x.getProperty ("parallel", false)) h.parallel = true;
     if ((bool) x.getProperty ("dreamy", false)) h.dreamy = true;
-    // sa chaîne d'enregistrement : un préampli (MIC ou LINE), le compresseur des crêtes (1176 ou CL1B), la vitesse du rap moderne
+    // sa chaîne d'enregistrement : un préampli (MIC ou LINE), le compresseur des crêtes (F76, ou OPTOBOX : « cl1b » ou
+    // « optobox » dans le cerveau), la vitesse du rap moderne
     if (has ("preamp") && num ("preamp") > h.preamp)
     {
         h.preamp = juce::jlimit (0.0f, 1.0f, num ("preamp"));
         h.preampMic = x.getProperty ("preampType", "line").toString().equalsIgnoreCase ("mic");
         h.preampOf = a.name;
     }
-    if (h.peakComp < 0 && has ("peakComp")) h.peakComp = x["peakComp"].toString().equalsIgnoreCase ("cl1b") ? 1 : 0;
+    if (h.peakComp < 0 && has ("peakComp"))
+        h.peakComp = (x["peakComp"].toString().equalsIgnoreCase ("cl1b") || x["peakComp"].toString().equalsIgnoreCase ("optobox")) ? 1 : 0;
     if ((bool) x.getProperty ("fast", false)) h.fast = true;
     // son accordage : 0,3 justesse discrète .. 1 l'effet robot (« sans autotune » dans la demande garde le dernier mot)
     if (has ("tune") && h.tune >= 0.0f && num ("tune") > h.tune) { h.tune = juce::jlimit (0.0f, 1.0f, num ("tune")); h.tuneOf = a.name; }
@@ -758,7 +760,7 @@ Hints parseHints (const juce::String& text)
     // la chaîne d'enregistrement demandée : un préampli, le compresseur des crêtes, la vitesse
     bool askedPre = false, askedComp = false, askedColour = false, askedSat = false;
     if (has ({ "preampli", "preamp", "neve", "1073", "console" })) { h.preamp = juce::jmax (h.preamp, 0.5f); h.preampMic = true; askedPre = true; note ("préampli"); }
-    if (has ({ "cl1b", "tubetech", "tube-tech" })) { h.peakComp = 1; askedComp = true; note ("CL1B"); }
+    if (has ({ "optobox", "opto box", "cl1b", "tubetech", "tube-tech" })) { h.peakComp = 1; askedComp = true; note ("OPTOBOX"); }
     if (has ({ "1176", "f76", "fet" })) { h.peakComp = 0; askedComp = true; note ("F76"); }   // « 1176 » reste compris
     if (has ({ "punchy", "agressif", "agressive", "nerveux", "nerveuse", "percutant", "percutante" })) { h.fast = true; note ("compression rapide"); }
     if (has ({ "rap", "hip hop", "hiphop", "drill", "trap", "rap fr", "boom bap" })) { h.rapStyle = true; h.comp += 0.5f; h.bright += 0.3f; h.air += 0.2f; if (h.reverb < 0) h.reverb = 0.12f; note ("rap"); }
@@ -851,7 +853,9 @@ Hints parseHints (const juce::String& text)
     if (h.tune > 0.0f) ask (modules::tuner);
     if (askedSat && h.sat > 0.0f) ask (modules::sat);
     if (askedPre && h.preamp > 0.0f) ask (modules::preamp);
-    if (askedComp && ! h.noComp) for (int t : { (int) modules::fet, (int) modules::opto, (int) modules::cl1b, (int) modules::multi, (int) modules::parallel }) ask (t);
+    if (askedComp && ! h.noComp)
+        for (int t : { (int) modules::fet, (int) modules::opto, (int) modules::cl1b, (int) modules::multi, (int) modules::parallel })
+            if (! modules::locked (t)) ask (t);   // OPTOBOX : seulement si ONIRIQUE OPTOBOX est activé ici
     if (h.cleanClicks) ask (modules::declick);
     if (h.cleanBreath) ask (modules::debreath);
     if (h.cleanRoom) ask (modules::dereverb);
@@ -1095,7 +1099,7 @@ Plan buildPlan (const Profile& src, const Profile& tgtIn, const Hints& hIn)
         Jamais si « sans autotune ». La tonalité : celle des notes tenues de la prise si elle est sûre, sinon celle qu'une autre
         VOCALBOX du projet a trouvée (le LEAD), sinon chromatique (toutes les notes : aucune fausse note possible).
         Le réglage suit la quantité : 0,3 justesse naturelle (Retune lent, Humanize, Flex-Tune), 0,6..0,85 l'autotune moderne
-        (Retune 5 .. 15 ms), au-delà l'effet robot (HARD TUNE). */
+        (Retune 5 .. 15 ms), au-delà l'effet robot (Retune -3). */
     {
         const float sungT = juce::jlimit (0.0f, 1.0f, (src.valid ? src.sung : 0.0f) + h.sung);
         float a = h.tune;
@@ -1130,8 +1134,9 @@ Plan buildPlan (const Profile& src, const Profile& tgtIn, const Hints& hIn)
             juce::String how;
             if (a >= 0.9f)
             {
-                put (s, ids::tuneHard, 1.0f); put (s, ids::tuneRetune, 0.0f); put (s, ids::tuneHumanize, 0.0f);
-                how = u8 ("l'effet robot (HARD TUNE)");
+                // l'effet robot : RETUNE au cran le plus franc (la note change dès le premier cycle), sans Humanize
+                put (s, ids::tuneRetune, -3.0f); put (s, ids::tuneHumanize, 0.0f);
+                how = u8 ("l'effet robot (Retune -3)");
             }
             else if (a >= 0.6f)
             {
@@ -1280,9 +1285,13 @@ Plan buildPlan (const Profile& src, const Profile& tgtIn, const Hints& hIn)
     const float need = juce::jlimit (0.0f, 18.0f, srcDr - tgtDr);
     {
         const float grFet = juce::jlimit (3.0f, 10.0f, 3.0f + 0.5f * need + 1.5f * juce::jmax (0.0f, h.comp));
-        // les crêtes : 1176 (FET, mordant, rap) ou CL1B (optique à lampe, crêtes tenues en douceur : voix chantées, R&B, pop).
-        // Le cerveau peut l'imposer (« peakComp ») ; sinon une voix surtout chantée prend le CL1B.
-        const bool useCl1b = h.peakComp == 1 || (h.peakComp < 0 && ! h.rapStyle && sung >= 0.5f);
+        // les crêtes : F76 (FET, mordant, rap) ou OPTOBOX (optique à lampe, crêtes tenues en douceur : voix chantées, R&B, pop).
+        // Le cerveau peut l'imposer (« peakComp ») ; sinon une voix surtout chantée prend l'OPTOBOX. L'OPTOBOX est une
+        // extension : sans ONIRIQUE OPTOBOX activé sur cette machine, le F76 tient les crêtes (réglé pour une voix chantée).
+        const bool wantsOptobox = h.peakComp == 1 || (h.peakComp < 0 && ! h.rapStyle && sung >= 0.5f);
+        const bool useCl1b = wantsOptobox && ! modules::locked (modules::cl1b);
+        if (wantsOptobox && ! useCl1b && h.peakComp == 1)
+            rep.add (u8 ("OPTOBOX demandé : c'est une extension d'ONIRIQUE OPTOBOX (à activer dans ONIRIQUE CENTRAL) ; le F76 tient les crêtes à sa place"));
         // rap moderne (SCH, Niro, Damso...) : attaque et relâchement plus rapides encore, la voix reste collée et en avant
         const float fast = h.fast ? 1.0f : 0.0f;
         const float soft = juce::jlimit (0.0f, 1.0f, sung + (h.comp < -0.2f ? 0.4f : 0.0f)) * (1.0f - 0.7f * fast);
@@ -1343,7 +1352,7 @@ Plan buildPlan (const Profile& src, const Profile& tgtIn, const Hints& hIn)
         put (opto, ids::laGain, juce::jlimit (-12.0f, 30.0f, 0.8f * grOpto));
         plan.modules.push_back (tag (opto));
         rep.add (u8 ("Dynamique ") + juce::String (srcDr, 1) + u8 (" dB → ") + juce::String (tgtDr, 1) + u8 (" dB : ")
-                 + (useCl1b ? u8 ("CL1B (≈ −") : (fetBlue ? u8 ("F76 BLUE (≈ −") : u8 ("F76 BLACK (≈ −"))) + juce::String (juce::roundToInt (grFet))
+                 + (useCl1b ? u8 ("OPTOBOX (≈ −") :(fetBlue ? u8 ("F76 BLUE (≈ −") : u8 ("F76 BLACK (≈ −"))) + juce::String (juce::roundToInt (grFet))
                  + u8 (" dB sur les crêtes") + (fast > 0.5f ? u8 (", attaque et relâchement rapides du rap moderne") : juce::String())
                  + u8 (") puis L2A (≈ −") + juce::String (juce::roundToInt (grOpto)) + " dB)");
     }

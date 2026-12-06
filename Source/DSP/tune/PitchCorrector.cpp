@@ -46,6 +46,22 @@ namespace
     // Et juste après une bascule, revenir à la note qu'on vient de quitter demande la marge d'une voix posée : jamais
     // d'aller-retour en quelques ms.
     constexpr double returnHold = 0.08;                  // s
+    // Mesure trouble (une consonne voisée comme le « z », une attaque soufflée) : la hauteur lue y danse d'un demi-ton
+    // ou plus d'une trame à l'autre, et la sortie descendait en escalier note après note (le « z » de « hypnotisé »,
+    // 6 décembre). La note jouée tient alors, sauf si la voix part franchement ailleurs ; dès que le son redevient net,
+    // tout se rejoue comme avant.
+    constexpr double murkyFrom = 0.92, murkyTo = 0.78;   // netteté : nette -> trouble
+    constexpr double murkyHz = 30.0;                     // lissage de la netteté (une trame trouble isolée ne compte pas)
+    constexpr double murkyHysteresis = 2.0;              // demi-tons : marge d'une mesure trouble
+    constexpr double murkyLeap = 7.0;                    // demi-tons : saut d'une mesure trouble qui n'est pas la voix...
+    constexpr int murkyOutlierFrames = 6;                // ... sauf s'il dure plus que ça (une quinzaine de ms)
+    // Gigue : sur une voix soufflée, la mesure saute d'un demi-ton d'une trame à l'autre sans que la voix bouge. La
+    // décision regarde alors la médiane des dernières mesures (une voix nette, même rapide, n'est jamais retardée).
+    constexpr double roughHz = 40.0;
+    constexpr double roughFrom = 0.3, roughTo = 0.8;     // demi-tons d'aller-retour : nette -> trouble
+    // Le détecteur peut changer d'octave d'une trame à l'autre (voix éraillée : il suit deux cycles au lieu d'un). Ce
+    // n'est pas la voix qui saute : tout l'état suit, et la sortie garde exactement sa correction.
+    constexpr double octaveSlack = 1.0;                  // demi-ton d'écart toléré autour de l'octave
 
     // Transitions. La voix quitte sa note dès qu'elle s'en écarte plus que son
     // propre vibrato, vite, et en s'éloignant : la correction se fige alors à
@@ -165,6 +181,8 @@ void PitchCorrector::reset() noexcept
     vibPhase = vibTime = vibShapeNow = 0.0;
     vibRateScale = vibDepthScale = 1.0;
     velocity = 0.0;
+    murky = rough = 0.0;
+    wantedCount = outlierRun = 0;
     gliding = false;
     glideHold = glideTime = swing = excursion = bandTime = 0.0;
     resumeTime = 1.0;
@@ -259,7 +277,8 @@ double PitchCorrector::snapMargin (double base, double judged, int current, doub
     double margin = base + still * (steady - base);
     if (sinceSwitch < returnHold && candidate == leftNote)
         margin = std::max (margin, steady);
-    return margin;
+    // mesure trouble : la note jouée tient (sauf départ franc de la voix)
+    return margin + murky * std::max (0.0, murkyHysteresis - margin);
 }
 
 /** Une bascule de SNAP ou de HARD TUNE : la note quittée est retenue un instant (voir returnHold). */
@@ -267,6 +286,61 @@ void PitchCorrector::noteSwitched (int from) noexcept
 {
     leftNote = from;
     sinceSwitch = 0.0;
+}
+
+/** Le détecteur a changé d'octave (la voix, elle, n'a pas sauté d'une octave en une trame) : tout l'état suit. */
+void PitchCorrector::shiftOctaves (double semitones) noexcept
+{
+    const int notes = (int) std::lround (semitones);
+    quick += semitones;
+    fast += semitones;
+    for (auto& r : recent) r += semitones;
+    for (auto& w : lastWanted) w += semitones;
+    for (auto& c : centreRing) c += semitones;
+    centreSum += semitones * (double) centreCount;
+    centre += semitones;
+    anchor += semitones;
+    stillFrom += semitones;
+    velocityAt += semitones;
+    target += notes;
+    snapTarget += notes;
+    shownNote += notes;
+    bandNote += notes;
+    departNote += notes;
+    if (leftNote > -1000)
+        leftNote += notes;
+}
+
+/** Décision de SNAP et de HARD TUNE sur une mesure qui gigote : la médiane des dernières mesures, d'autant plus que la
+    gigue est forte. Sur une voix nette (gigue faible), la décision reste telle quelle. */
+double PitchCorrector::steadiedJudge (double judged, double wanted, double dt) noexcept
+{
+    lastWanted[(size_t) (wantedCount % (int) lastWanted.size())] = wanted;
+    ++wantedCount;
+    const int n = std::min (wantedCount, (int) lastWanted.size());
+    if (n >= 3)
+    {
+        // étendue des dernières mesures moins le chemin net : nulle pour un saut de note ou un glissé (la voix part et
+        // reste), grande quand la mesure va et vient sans que la voix bouge
+        double lo = 1.0e9, hi = -1.0e9;
+        for (int k = 0; k < n; ++k)
+        {
+            const double w = lastWanted[(size_t) ((wantedCount - 1 - k) % (int) lastWanted.size())];
+            lo = std::min (lo, w);
+            hi = std::max (hi, w);
+        }
+        const double net = std::abs (lastWanted[(size_t) ((wantedCount - 1) % (int) lastWanted.size())]
+                                     - lastWanted[(size_t) ((wantedCount - n) % (int) lastWanted.size())]);
+        rough += followHz (dt, roughHz) * ((hi - lo - net) - rough);
+    }
+
+    const double weight = smoothStep (roughFrom, roughTo, rough);
+    if (weight <= 0.0 || n < (int) lastWanted.size())
+        return judged;
+
+    std::array<double, 5> sorted = lastWanted;
+    std::sort (sorted.begin(), sorted.end());
+    return judged + weight * (sorted[2] - judged);
 }
 
 /** Variation du vibrato créé : chaque cycle a sa durée et son ampleur, un peu différentes. */
@@ -280,7 +354,7 @@ void PitchCorrector::varyVibrato() noexcept
     vibDepthScale = 1.0 + 0.35 * r2;
 }
 
-PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz, double dt, const CorrectorParams& p, double aheadHz) noexcept
+PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz, double dt, const CorrectorParams& p, double aheadHz, float clarity) noexcept
 {
     if (! voiced || frequencyHz <= 0.0)
     {
@@ -300,6 +374,33 @@ PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz,
     const double extreme = std::clamp (-retune / 3.0, 0.0, 1.0);
     // La voix un peu plus loin (HQ) ; en dessous de 0, la décision s'y avance d'autant.
     const double ahead = aheadHz > 0.0 ? 69.0 + 12.0 * std::log2 (aheadHz / p.a4) + (double) p.transpose : 0.0;
+
+    murky += followHz (dt, murkyHz) * ((1.0 - smoothStep (murkyTo, murkyFrom, (double) clarity)) - murky);
+
+    if (active)
+    {
+        const double jump = wanted - quick;
+        const double octaves = std::round (jump / 12.0);
+        if (octaves != 0.0 && std::abs (octaves) <= 2.0 && std::abs (jump - 12.0 * octaves) < octaveSlack)
+        {
+            shiftOctaves (12.0 * octaves);
+        }
+        else if (murky > 0.5 && std::abs (jump) > murkyLeap)
+        {
+            // Mesure trouble qui saute loin de la voix (une voix éraillée, un souffle) : on ne décale pas la voix vers
+            // une note qui n'a rien à voir, elle passe telle quelle le temps que la mesure se reprenne...
+            if (++outlierRun <= murkyOutlierFrames)
+                return { false, lastIn, lastOut, 0.0f, lastNote };
+
+            // ... sauf si la voix est vraiment ailleurs : on repart de là.
+            quick = fast = wanted;
+            resetCentre (wanted);
+            recentIndex = recentCount = 0;
+            wantedCount = 0;
+            rough = 0.0;
+        }
+        outlierRun = 0;
+    }
 
     if (! active)
     {
@@ -325,6 +426,9 @@ PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz,
         bandNote = target;
         bandTime = 0.0;
         anchor = wanted;
+        murky = 0.0;
+        wantedCount = outlierRun = 0;
+        rough = 0.0;
     }
 
     silentFor = 0.0;
@@ -345,7 +449,7 @@ PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz,
     // La mesure d'avance (brute) n'est prise que si elle est plus loin dans le sens où va la voix : au milieu d'un
     // saut elle peut encore traîner derrière la mesure affinée, et l'anticipation retarderait alors la bascule.
     const bool aheadLeads = ahead > 0.0 && std::abs (ahead - fast) < 7.0 && (ahead - fast) * (fast - fastBefore) > 0.0;
-    const double judgedSnap = aheadLeads ? fast + extreme * (ahead - fast) : fast;
+    const double judgedSnap = steadiedJudge (aheadLeads ? fast + extreme * (ahead - fast) : fast, wanted, dt);
 
     const double vibrato = createdVibrato (dt, p.created);
 

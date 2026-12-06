@@ -635,7 +635,7 @@ void TuneEngine::emitControl (const Raw& raw) noexcept
 {
     const double dt = (double) hopFs / fs;
     const double frequency = raw.voiced && raw.period > 0.0f ? fs / (double) raw.period : 0.0;
-    auto out = corrector.process (raw.voiced, frequency, dt, correctorParams, aheadFrequency());
+    auto out = corrector.process (raw.voiced, frequency, dt, correctorParams, aheadFrequency(), raw.clarity);
     if (! params.correct && out.voiced)
     {
         // PITCHER : on ne corrige rien, on décale la voix telle qu'elle est (ou on la fige sur la première note de la phrase)
@@ -752,7 +752,11 @@ TuneEngine::Control TuneEngine::lookupControl (double time) noexcept
 
     const Control& b = controlAt (i + 1);
     const double x = (time - a.time) / std::max (1.0, b.time - a.time);
-    if (a.voiced && b.voiced)
+    // Le détecteur passe d'une période à son double (ou à sa moitié) : entre les deux mesures, une période intermédiaire
+    // (une fois et demie) poserait les grains à côté de tous les cycles, et la sortie grognerait quelques ms. On passe
+    // d'une mesure à l'autre sans moyenne.
+    const bool octaveApart = a.voiced && b.voiced && a.period > 0.0f && b.period > 0.0f && std::abs (std::log2 (b.period / a.period)) > 0.4f;
+    if (a.voiced && b.voiced && ! octaveApart)
     {
         Control mixed = a;
         mixed.time = time;

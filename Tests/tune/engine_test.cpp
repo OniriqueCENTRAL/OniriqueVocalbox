@@ -1708,6 +1708,162 @@ void testFlutter (double fs)
 }
 
 //==============================================================================
+//  Voix éraillée, consonne voisée, attaque soufflée (« hypnotisé » de Nov, prise brute du 6 décembre)
+//==============================================================================
+
+/** Voix de synthèse aux défauts d'une vraie prise : hauteur, niveau, souffle (bruit blanc) et voix éraillée (un cycle
+    sur deux plus faible : le détecteur peut y lire la période double) choisis instant par instant. */
+std::vector<float> roughVoice (const VoiceModel& model, double seconds, const std::function<double (double)>& midi,
+                               const std::function<double (double)>& level, const std::function<double (double)>& breath,
+                               const std::function<double (double)>& creak)
+{
+    const double fs = model.fs;
+    const int n = (int) (seconds * fs);
+    std::vector<float> out ((size_t) n);
+    auto formants = model.formants;
+    std::mt19937 rng (4321);
+    std::normal_distribution<double> gauss (0.0, 1.0);
+    double phase = 0.0;      // non ramenée : la moitié de la phase donne le cycle sur deux
+    for (int i = 0; i < n; ++i)
+    {
+        const double t = (double) i / fs;
+        const double f = 440.0 * std::pow (2.0, (midi (t) - 69.0) / 12.0);
+        phase += 2.0 * pi * f / fs;
+        const int harmonics = std::max (1, (int) std::floor (std::min (0.45 * fs, 11000.0) / f));
+        double x = 0.0;
+        for (int k = 1; k <= harmonics; ++k)
+            x += std::pow ((double) k * f / 100.0, -1.6) * std::cos ((double) k * phase);
+        x *= 1.0 + creak (t) * std::cos (0.5 * phase);
+        for (auto& r : formants)
+            x = r.process (x);
+        out[(size_t) i] = (float) (x * level (t) + breath (t) * gauss (rng));
+    }
+    float peak = 0.0f;
+    for (float v : out) peak = std::max (peak, std::abs (v));
+    for (float& v : out) v *= 0.5f / std::max (peak, 1.0e-9f);
+    return out;
+}
+
+/** Énergie aux demi-harmoniques (sous-octave) rapportée aux harmoniques de f, en dB, sur x[start, start + length). */
+double subOctaveDb (const std::vector<float>& x, int start, int length, double fs, double f)
+{
+    const auto power = [&] (double freq)
+    {
+        double re = 0.0, im = 0.0;
+        for (int j = 0; j < length; ++j)
+        {
+            const double w = 0.5 - 0.5 * std::cos (2.0 * pi * (j + 0.5) / length);
+            const double a = 2.0 * pi * freq * j / fs;
+            re += w * x[(size_t) (start + j)] * std::cos (a);
+            im -= w * x[(size_t) (start + j)] * std::sin (a);
+        }
+        return re * re + im * im;
+    };
+    double harm = 0.0, sub = 0.0;
+    for (int k = 1; k <= 4; ++k) { harm += power (k * f); sub += power ((k - 0.5) * f); }
+    return 10.0 * std::log10 (sub / std::max (harm, 1.0e-30) + 1.0e-12);
+}
+
+/** Changements de note annoncés par le moteur entre t0 et t1 (trames voisées). */
+int noteChanges (const std::vector<DisplayFrame>& frames, double t0, double t1, int* shortFrames = nullptr)
+{
+    int changes = 0, last = -1, run = 0, brief = 0;
+    for (const auto& f : frames)
+    {
+        if (f.time < t0 || f.time > t1 || ! f.voiced) continue;
+        const int note = (int) std::lround (f.noteMidi);
+        if (last >= 0 && note != last) { ++changes; if (run <= 3) ++brief; run = 0; }
+        last = note;
+        ++run;
+    }
+    if (shortFrames != nullptr) *shortFrames = brief;
+    return changes;
+}
+
+void testRoughVoice (double fs)
+{
+    const VoiceModel model (fs);
+    const Setting settings[] = { { "Retune 0    ", 0.0f, false }, { "Retune -3   ", -3.0f, false }, { "Hard Tune   ", 0.0f, true } };
+    const std::uint16_t eMajor = pitchClassMask (scales[1].mask, 4);
+    const auto midiHz = [] (double m) { return 440.0 * std::pow (2.0, (m - 69.0) / 12.0); };
+    const auto none = [] (double) { return 0.0; };
+
+    std::printf ("\n[X4] Voix eraillee, consonne voisee, attaque soufflee (mi majeur)\n");
+    std::printf ("    reglage        eraillee : lue a l'octave basse apres / sous-octave ajoutee   consonne : changements (brefs)   attaque : changements (brefs)\n");
+
+    // 1. Voix éraillée 250 ms (un cycle sur deux à 20 %), puis nette : si1 + 40 cents
+    const double creakEnd = 0.30;
+    const auto creakVoice = roughVoice (model, 0.9, [] (double) { return 59.4; },
+                                        [] (double t) { return std::min (1.0, std::min (t / 0.02, (0.9 - t) / 0.02)); },
+                                        [] (double) { return 0.0005; },
+                                        [creakEnd] (double t) { return t < creakEnd ? 0.8 : 0.0; });
+
+    // 2. Consonne voisée (« z ») de 100 ms entre deux voyelles : la hauteur plonge de do#+20c à sol#, revient vers si,
+    //    sous un souffle fort
+    const double zFrom = 0.40, zTo = 0.50;
+    const auto zMidi = [&] (double t)
+    {
+        if (t < zFrom) return 61.2;
+        if (t >= zTo) return 58.6;
+        const double x = (t - zFrom) / (zTo - zFrom);
+        return x < 0.6 ? 61.2 + (56.0 - 61.2) * (0.5 - 0.5 * std::cos (pi * x / 0.6)) : 56.0 + (58.6 - 56.0) * (0.5 - 0.5 * std::cos (pi * (x - 0.6) / 0.4));
+    };
+    const auto zVoice = roughVoice (model, 1.0, zMidi,
+                                    [&] (double t) { return std::min (1.0, std::min (t / 0.02, (1.0 - t) / 0.02)) * (t >= zFrom && t < zTo ? 0.35 : 1.0); },
+                                    [&] (double t) { return t >= zFrom && t < zTo ? 0.06 : 0.0005; }, none);
+
+    // 3. Attaque soufflée de 120 ms près du milieu de la et si (la hauteur lue gigote d'un demi-ton), puis la voix se pose
+    std::mt19937 rng (11);
+    std::uniform_real_distribution<double> uni (-1.0, 1.0);
+    std::vector<double> jitter (64);
+    for (auto& j : jitter) j = 1.3 * uni (rng);
+    const double breathyEnd = 0.12;
+    const auto onsetVoice = roughVoice (model, 0.6,
+                                        [&] (double t) { return t < breathyEnd ? 69.9 + jitter[(size_t) ((int) (t / 0.003) % 64)] : 69.9 - 0.3 * std::min (1.0, (t - breathyEnd) / 0.05); },
+                                        [&] (double t) { return std::min (1.0, (0.6 - t) / 0.02) * (t < breathyEnd ? 0.3 : 1.0); },
+                                        [&] (double t) { return t < breathyEnd ? 0.012 : 0.0005; }, none);
+
+    for (const auto& s : settings)
+    {
+        const auto params = extremeParams (s, eMajor);
+
+        std::vector<DisplayFrame> frames;
+        const auto out = runFrames (creakVoice, fs, params, frames);
+        int lowAfter = 0;
+        for (const auto& f : frames)
+            if (f.voiced && f.time > creakEnd + 0.02 && f.time < 0.8 && f.inMidi < 53.4f)
+                ++lowAfter;
+        const int at = (int) ((creakEnd + 0.03) * fs), length = (int) (0.06 * fs);
+        const double added = subOctaveDb (out, at, length, fs, midiHz (59.0)) - subOctaveDb (creakVoice, at, length, fs, midiHz (59.4));
+
+        frames.clear();
+        runFrames (zVoice, fs, params, frames);
+        if (std::getenv ("X4_TRACE") != nullptr)
+            for (const auto& f : frames)
+                if (f.time > zFrom - 0.02 && f.time < zTo + 0.06)
+                    std::printf ("      z %6.1f ms  in %6.2f  note %5.1f  nettete %.2f %s\n", 1000.0 * f.time, f.inMidi, f.noteMidi, f.clarity, f.voiced ? "" : "-");
+        int zBrief = 0;
+        const int zChanges = noteChanges (frames, zFrom - 0.01, zTo + 0.05, &zBrief);
+
+        frames.clear();
+        runFrames (onsetVoice, fs, params, frames);
+        if (std::getenv ("X4_TRACE") != nullptr)
+            for (const auto& f : frames)
+                if (f.time < breathyEnd + 0.05)
+                    std::printf ("      att %6.1f ms  in %6.2f  note %5.1f  nettete %.2f %s\n", 1000.0 * f.time, f.inMidi, f.noteMidi, f.clarity, f.voiced ? "" : "-");
+        int onsetBrief = 0;
+        const int onsetChanges = noteChanges (frames, 0.0, breathyEnd + 0.05, &onsetBrief);
+
+        std::printf ("    %s      %3d trames  / %+5.1f dB                                  %2d  (%d)                       %2d  (%d)\n", s.name, lowAfter, added,
+                     zChanges, zBrief, onsetChanges, onsetBrief);
+        check (lowAfter <= 2, "une fois la voix redevenue nette, le detecteur ne doit pas rester sur la periode double");
+        check (added < 6.0, "le tuner ne doit pas ajouter de sous-octave (grognement) apres une voix eraillee");
+        check (zChanges <= 3 && zBrief == 0, "une consonne voisee ne doit pas faire descendre la sortie en escalier note par note");
+        check (onsetChanges <= 2 && onsetBrief == 0, "une attaque soufflee ne doit pas faire papillonner la sortie");
+    }
+}
+
+//==============================================================================
 //  Pannes : tout ce qu'un hôte ou un utilisateur peut infliger au moteur
 //==============================================================================
 void testFaults (double fs)
@@ -2688,6 +2844,9 @@ int main (int argc, char** argv)
 
         if (wanted ("justesse") || only == "papillon")
             testFlutter (fs);
+
+        if (wanted ("justesse") || only == "papillon" || only == "eraillee")
+            testRoughVoice (fs);
 
         if (only == "trace0") traceStep (fs, 0.0f, false);
         if (only == "tracevib") traceVibrato (fs);

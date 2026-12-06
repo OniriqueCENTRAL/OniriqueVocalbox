@@ -206,7 +206,11 @@ private:
 public:
     /** Licence ONIRIQUE (acheté, essai, démo) : voir License/LicenseGuard.h. */
     onirique::license::Guard license { "vocalbox" };
+    /** La licence d'ONIRIQUE OPTOBOX : le module OPTOBOX (une extension) n'agit que si elle est achetée ou dans l'abonnement. */
+    onirique::license::Guard optoboxLicense { "onirique-optobox" };
+    void checkOptobox();
 
 private:
+    int optoboxTicks = 0;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (OniriqueVocalBoxAudioProcessor)
 };

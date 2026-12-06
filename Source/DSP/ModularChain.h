@@ -101,7 +101,8 @@ public:
     // réglages lus à chaque bloc (snap : sans glissement, à l'arrivée dans la chaîne)
     void update (bool snap) noexcept
     {
-        const bool on = isOn();
+        // une extension cadenassée (OPTOBOX sans ONIRIQUE OPTOBOX activé) passe comme coupée, en fondu, sans clic
+        const bool on = isOn() && ! modules::locked (type);
         sw.set (selfSwitch() || on, snap);
         updateEngine (on, snap);
     }
@@ -644,8 +645,9 @@ private:
     std::atomic<float> *mic = nullptr, *gain = nullptr, *out = nullptr;
 };
 
-/*  CL1B : compresseur optique à lampe (le moteur de l'OptoBox, génération moderne, attaque et relâchement manuels). Ses
-    crêtes sont tenues en douceur, sans le mordant du 1176 : la cellule suit avec un léger retard et se souvient. */
+/*  OPTOBOX (l'ancien CL1B, une extension : voir modules::locked) : compresseur optique à lampe, le moteur d'ONIRIQUE
+    OPTOBOX (génération moderne, attaque et relâchement manuels). Ses crêtes sont tenues en douceur, sans le mordant du
+    F76 : la cellule suit avec un léger retard et se souvient. */
 class Cl1b final : public ChainModule
 {
 public:
@@ -688,8 +690,7 @@ public:
     Tuner (juce::AudioProcessorValueTreeState& s, int k) : ChainModule (s, modules::tuner, k)
     {
         key = raw (ids::tuneKey); scale = raw (ids::tuneScale); retune = raw (ids::tuneRetune); hum = raw (ids::tuneHumanize);
-        flex = raw (ids::tuneFlex); vib = raw (ids::tuneVibrato); formant = raw (ids::tuneFormant); voice = raw (ids::tuneVoice);
-        hard = raw (ids::tuneHard); mix = raw (ids::tuneMix);
+        flex = raw (ids::tuneFlex); vib = raw (ids::tuneVibrato); voice = raw (ids::tuneVoice); mix = raw (ids::tuneMix);
         variableLatency = true;
     }
     // la latence que donnent les réglages (le moteur la prend à son prochain passage, en fondu)
@@ -706,11 +707,11 @@ private:
         const int sc = juce::jlimit (0, tune::numScales - 1, i (scale));
         p.noteMask = tune::pitchClassMask (tune::scales[sc].mask, juce::jlimit (0, 11, i (key)));
         p.retuneMs = f (retune);
-        p.hardTune = b (hard);
+        p.hardTune = false;   // pas de HARD TUNE dans VOCALBOX : l'effet robot, c'est RETUNE à 0 et en dessous
         p.humanize = f (hum) * 0.01f;
         p.flex = f (flex) * 0.01f;
         p.vibrato = f (vib) * 0.01f;
-        p.formant = b (formant);
+        p.formant = false;
         p.mix = f (mix) * 0.01f;
         return p;
     }
@@ -731,7 +732,7 @@ private:
     bool monoRun = false;
     tune::TuneEngine engine;
     std::atomic<float> *key = nullptr, *scale = nullptr, *retune = nullptr, *hum = nullptr, *flex = nullptr, *vib = nullptr,
-                       *formant = nullptr, *voice = nullptr, *hard = nullptr, *mix = nullptr;
+                       *voice = nullptr, *mix = nullptr;
 };
 
 //------------------------------------------------------------------------------ PITCHER (le moteur du TUNER, sans correction)

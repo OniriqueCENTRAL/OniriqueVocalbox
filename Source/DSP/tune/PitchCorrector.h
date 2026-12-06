@@ -91,8 +91,9 @@ public:
     };
 
     void reset() noexcept;
-    /** aheadHz : la hauteur de la voix quelques ms plus loin, quand le moteur la connaît déjà (HQ), sinon 0. */
-    Output process (bool voiced, double frequencyHz, double dt, const CorrectorParams&, double aheadHz = 0.0) noexcept;
+    /** aheadHz : la hauteur de la voix quelques ms plus loin, quand le moteur la connaît déjà (HQ), sinon 0.
+        clarity : netteté de la mesure (1 = voix parfaitement périodique ; une consonne voisée, un souffle, moins). */
+    Output process (bool voiced, double frequencyHz, double dt, const CorrectorParams&, double aheadHz = 0.0, float clarity = 1.0f) noexcept;
 
     static int nearestNote (double midi, std::uint16_t mask) noexcept;
 
@@ -102,6 +103,8 @@ private:
     static int pickSnapNote (int current, double judged, double ahead, double hysteresis, std::uint16_t mask) noexcept;
     double snapMargin (double base, double judged, int current, double dt, std::uint16_t mask) noexcept;
     void noteSwitched (int from) noexcept;
+    void shiftOctaves (double semitones) noexcept;
+    double steadiedJudge (double judged, double wanted, double dt) noexcept;
     double createdVibrato (double dt, const VibratoParams&) noexcept;
     Output finish (double pitch, double outMidi, float pin) noexcept;
 
@@ -115,6 +118,11 @@ private:
     double phraseTime = 0.0;     // depuis le début de la phrase
     double closerTime = 0.0;     // depuis quand la voix est plus près d'une autre note que celle jouée
     double held = 0.0;           // depuis quand la note visée n'a pas changé
+    double murky = 0.0;          // 0 = voix nette, 1 = mesure trouble (consonne voisée, souffle) : la note jouée tient
+    std::array<double, 5> lastWanted {};  // dernières mesures de la voix, telles quelles
+    int wantedCount = 0;
+    int outlierRun = 0;          // mesures troubles de suite très loin de la voix
+    double rough = 0.0;          // gigue de la mesure (demi-tons, d'une trame à l'autre, hors mouvement régulier)
 
     void resetCentre (double pitch) noexcept;
     void updateCentre (double pitch, double dt) noexcept;

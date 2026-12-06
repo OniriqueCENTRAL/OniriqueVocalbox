@@ -130,7 +130,7 @@ ChainStrip::ChainStrip (OniriqueVocalBoxAudioProcessor& p) : processor (p)
 bool ChainStrip::isOn (int code) const
 {
     auto* prm = processor.apvts.getRawParameterValue (ids::inst (modules::info (modules::typeOf (code)).onId, modules::instanceOf (code)));
-    return prm != nullptr && prm->load() > 0.5f;
+    return prm != nullptr && prm->load() > 0.5f && ! modules::locked (modules::typeOf (code));   // une extension cadenassée : estompée
 }
 
 // la rangée occupe toute la largeur ; les carrés commencent à 24 du bord (comme la démo), les lueurs ont la place de s'étaler
@@ -394,7 +394,8 @@ void ChainStrip::paint (juce::Graphics& g)
                     juce::Justification::centredLeft, false);
         g.setColour (cHaze);
         g.setFont (ui::css (ui::Face::mono, 9.0f * u, 0.12f));
-        g.drawText (modules::groupName (inf.group), juce::Rectangle<float> (r.getX() + pad, subY, r.getWidth() - 2.0f * pad, subF.getHeight() + 2.0f),
+        g.drawText (modules::locked (type) ? juce::String::fromUTF8 ("VERROUILLÉ") : juce::String (modules::groupName (inf.group)),
+                    juce::Rectangle<float> (r.getX() + pad, subY, r.getWidth() - 2.0f * pad, subF.getHeight() + 2.0f),
                     juce::Justification::centredLeft, false);
         if (layer) g.endTransparencyLayer();
     };
@@ -666,10 +667,27 @@ void ModulePicker::paintItem (juce::Graphics& g, int t, float hg, bool overlayOn
     g.setColour (cBone);
     g.setFont (nf);
     g.drawText (inf.name, tr.withHeight (nf.getHeight()), juce::Justification::centredLeft, false);
+    // une extension (OPTOBOX) : sa pastille à côté du nom ; cadenassée tant que son plugin n'est pas activé ici
+    const bool isLocked = modules::locked (t);
+    if (modules::isExtension (t))
+    {
+        const auto tf = ui::css (ui::Face::mono, 8.5f * u, 0.14f);
+        const juce::String tag ("EXTENSION");
+        const float nameW = juce::GlyphArrangement::getStringWidth (nf, inf.name);
+        const auto badge = juce::Rectangle<float> (juce::GlyphArrangement::getStringWidth (tf, tag) + 14.0f * u, 16.0f * u)
+                               .withPosition (tr.getX() + nameW + 10.0f * u, tr.getY() + (nf.getHeight() - 16.0f * u) * 0.5f);
+        g.setColour (onirique::look::ember.withAlpha (isLocked ? 0.25f : 0.5f));
+        g.fillRoundedRectangle (badge, 8.0f * u);
+        g.setColour (juce::Colours::white.withAlpha (0.9f));
+        g.setFont (tf);
+        g.drawText (tag, badge, juce::Justification::centred, false);
+    }
     g.setColour (juce::Colour (0xffcdb8bb));
     g.setFont (ui::css (ui::Face::body, 11.0f * u));
-    g.drawFittedText (juce::String::fromUTF8 (free ? inf.desc : "Trois exemplaires déjà dans la chaîne"),
-                      tr.withTrimmedTop (nf.getHeight() + 4.0f * u).toNearestInt(), juce::Justification::topLeft, 2, 1.0f);
+    const juce::String desc = ! free ? juce::String::fromUTF8 ("Trois exemplaires déjà dans la chaîne")
+                            : isLocked ? juce::String::fromUTF8 ("Verrouillé : s'allume avec ") + modules::extensionOf (t)
+                                       : juce::String::fromUTF8 (inf.desc);
+    g.drawFittedText (desc, tr.withTrimmedTop (nf.getHeight() + 4.0f * u).toNearestInt(), juce::Justification::topLeft, 2, 1.0f);
     if (! free) g.endTransparencyLayer();
 }
 
@@ -710,6 +728,7 @@ void ModulePicker::paint (juce::Graphics& g)
         const float scale = g.getInternalContext().getPhysicalPixelScaleFactor();
         juce::int64 key = (juce::int64) getWidth() * 7919 + getHeight() * 31 + juce::roundToInt (scale * 100.0f);
         for (int x : processor.getChain()) key = key * 131 + x;
+        key = key * 3 + (modules::locked (modules::cl1b) ? 1 : 0);   // OPTOBOX activé entre-temps : la carte change
         if (! cache.isValid() || key != cacheKey)
         {
             cacheKey = key;

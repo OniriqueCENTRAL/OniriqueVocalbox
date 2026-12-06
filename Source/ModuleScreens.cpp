@@ -4,6 +4,7 @@
 #include "MixAnalysis.h"
 #include "Habits.h"
 #include "Learning.h"
+#include "License/LicenseCore.h"   // openCentral : le cadenas d'une extension
 #include <thread>
 
 using namespace onirique;
@@ -2210,22 +2211,79 @@ private:
 };
 
 //==============================================================================
-/*  CL1B : une façade à lui, rien du 1176. À gauche la fenêtre de la cellule : la lampe, dont le filament s'allume avec la
-    compression, éclaire la cellule optique (le faisceau suit la réduction) ; dessous, l'échelle de réduction horizontale
-    0 .. 20 dB, avec la crête tenue. À droite les six réglages sur deux rangées. En bas, l'historique de la compression. */
+/*  Le cadenas d'une extension (OPTOBOX sans ONIRIQUE OPTOBOX activé sur cette machine) : un voile sur la façade, ce qu'il
+    faut pour l'ouvrir et un bouton qui ouvre ONIRIQUE CENTRAL. Le module, lui, laisse passer la voix sans y toucher. */
+class ExtensionLock final : public juce::Component
+{
+public:
+    explicit ExtensionLock (juce::String plugin) : name (std::move (plugin)) { setMouseCursor (juce::MouseCursor::NormalCursor); }
+    void paint (juce::Graphics& g) override
+    {
+        const float u = ui::unitOf (*this);
+        const auto r = getLocalBounds().toFloat();
+        g.setColour (juce::Colour (0xff070506).withAlpha (0.86f));
+        g.fillRoundedRectangle (r, 18.0f * u);
+        auto c = juce::Rectangle<float> (std::min (r.getWidth() - 40.0f * u, 760.0f * u), 250.0f * u).withCentre (r.getCentre());
+        // le cadenas
+        const auto lockR = juce::Rectangle<float> (34.0f * u, 30.0f * u).withCentre ({ c.getCentreX(), c.getY() + 40.0f * u });
+        juce::Path shackle;
+        shackle.addCentredArc (lockR.getCentreX(), lockR.getY(), 10.0f * u, 11.0f * u, 0.0f, -juce::MathConstants<float>::halfPi,
+                               juce::MathConstants<float>::halfPi, true);
+        g.setColour (cEmber);
+        g.strokePath (shackle, juce::PathStrokeType (3.0f * u));
+        g.fillRoundedRectangle (lockR, 5.0f * u);
+        g.setColour (juce::Colour (0xff070506));
+        g.fillEllipse (juce::Rectangle<float> (6.0f * u, 6.0f * u).withCentre (lockR.getCentre()));
+        g.setColour (juce::Colour (0xffeee6e6));
+        g.setFont (ui::css (ui::Face::display, 20.0f * u, 0.3f));
+        g.drawText (utf8 ("UNE EXTENSION D'") + name, c.withY (c.getY() + 74.0f * u).withHeight (28.0f * u), juce::Justification::centred, false);
+        g.setColour (juce::Colour (0xffbba7aa));
+        g.setFont (ui::css (ui::Face::body, 15.0f * u, 0.0f));
+        g.drawFittedText (utf8 ("Ce module s'allume avec ") + name + utf8 (" : achète-le ou active-le dans ONIRIQUE CENTRAL. "
+                                                                          "En attendant, il laisse passer ta voix sans y toucher et garde ses réglages."),
+                          c.withY (c.getY() + 110.0f * u).withHeight (46.0f * u).toNearestInt(), juce::Justification::centred, 2);
+        button = juce::Rectangle<float> (300.0f * u, 44.0f * u).withCentre ({ c.getCentreX(), c.getY() + 196.0f * u });
+        g.setColour (cEmber.withAlpha (hover ? 1.0f : 0.85f));
+        g.fillRoundedRectangle (button, 22.0f * u);
+        g.setColour (juce::Colours::white);
+        g.setFont (ui::css (ui::Face::mono, 12.0f * u, 0.14f));
+        g.drawText ("OUVRIR ONIRIQUE CENTRAL", button, juce::Justification::centred, false);
+    }
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        const bool h = button.contains (e.position);
+        if (h != hover) { hover = h; setMouseCursor (h ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor); repaint(); }
+    }
+    void mouseExit (const juce::MouseEvent&) override { if (hover) { hover = false; repaint(); } }
+    void mouseDown (const juce::MouseEvent& e) override { if (button.contains (e.position)) onirique::license::core::openCentral(); }
+
+private:
+    juce::String name;
+    juce::Rectangle<float> button;
+    bool hover = false;
+};
+
+//==============================================================================
+/*  OPTOBOX (l'ancien CL1B, une extension) : une façade à lui, rien du F76. À gauche la fenêtre de la cellule : la lampe,
+    dont le filament s'allume avec la compression, éclaire la cellule optique (le faisceau suit la réduction) ; dessous,
+    l'échelle de réduction horizontale 0 .. 20 dB, avec la crête tenue. À droite les six réglages sur deux rangées. En bas,
+    l'historique de la compression. Sans ONIRIQUE OPTOBOX activé, le cadenas couvre la façade. */
 class Cl1bPanel final : public ModulePanel
 {
 public:
     void pruneKnobs() { prune (knobs); resized(); }   // mode simple
-    Cl1bPanel (OniriqueVocalBoxAudioProcessor& p, int c) : ModulePanel (p, c), strip (engine)
+    Cl1bPanel (OniriqueVocalBoxAudioProcessor& p, int c) : ModulePanel (p, c), strip (engine), lock (modules::extensionOf (modules::cl1b))
     {
         addAndMakeVisible (strip); anim.push_back (&strip);
         knobs = { &knob (ids::cl1bThreshold, "THRESHOLD"), &knob (ids::cl1bRatio, "RATIO"), &knob (ids::cl1bGain, "GAIN"),
                   &knob (ids::cl1bAttack, "ATTACK"), &knob (ids::cl1bRelease, "RELEASE"), &knob (ids::cl1bMix, "MIX") };
+        addChildComponent (lock);   // en dernier : par-dessus tout
+        lock.setVisible (modules::locked (modules::cl1b));
     }
     void tick() override
     {
         ModulePanel::tick();
+        if (const bool l = modules::locked (modules::cl1b); l != lock.isVisible()) lock.setVisible (l);
         const float gr = engine != nullptr ? std::abs (engine->getReductionDb()) : 0.0f;
         shown += (gr > shown ? 0.5f : 0.12f) * (gr - shown);
         if (gr > hold) { hold = gr; holdT = 60; } else if (--holdT < 0) hold = std::max (0.0f, hold - 0.25f);
@@ -2247,6 +2305,7 @@ public:
         window = r.removeFromLeft (std::min (520.0f * u, r.getWidth() * 0.42f));
         r.removeFromLeft (40.0f * u);
         layoutKnobs (knobs, r, 3);
+        lock.setBounds (getLocalBounds());
     }
     void paint (juce::Graphics& g) override
     {
@@ -2268,11 +2327,13 @@ public:
             g.drawLine (c.x - 3.5f * u, c.y + 3.5f * u, c.x + 3.5f * u, c.y - 3.5f * u, 1.4f * u);
         }
         g.setColour (juce::Colour (0xffeee6e6));
-        g.setFont (ui::css (ui::Face::display, 22.0f * u, 0.4f));
-        g.drawText ("CL1B", head.withWidth (140.0f * u), juce::Justification::centredLeft, false);
+        const auto titleFont = ui::css (ui::Face::display, 22.0f * u, 0.4f);
+        const float titleW = juce::GlyphArrangement::getStringWidth (titleFont, "OPTOBOX") + 4.0f * u;
+        g.setFont (titleFont);
+        g.drawText ("OPTOBOX", head.withWidth (titleW), juce::Justification::centredLeft, false);
         g.setColour (juce::Colour (0xff9a8c8f));
         g.setFont (ui::css (ui::Face::mono, 10.0f * u, 0.16f));
-        g.drawText (utf8 ("OPTICAL TUBE COMPRESSOR · CELLULE ET LAMPE"), head.withTrimmedLeft (130.0f * u), juce::Justification::centredLeft, false);
+        g.drawText (utf8 ("OPTICAL TUBE COMPRESSOR · CELLULE ET LAMPE"), head.withTrimmedLeft (titleW + 20.0f * u), juce::Justification::centredLeft, false);
         juce::ColourGradient band (cEmber.withAlpha (0.0f), head.getX(), 0.0f, cEmber.withAlpha (0.0f), head.getRight(), 0.0f, false);
         band.addColour (0.3, cEmber.withAlpha (0.8f));
         g.setGradientFill (band);
@@ -2405,6 +2466,7 @@ public:
 private:
     std::vector<StarKnob*> knobs;
     CompStrip strip;
+    ExtensionLock lock;
     juce::Rectangle<float> head, window;
     float shown = 0.0f, drawn = -1.0f, hold = 0.0f, drawnHold = -1.0f, flicker = 1.0f;
     int holdT = 0;
@@ -2916,8 +2978,8 @@ private:
 /*  TUNER : une façade à lui. En haut à gauche l'écran de hauteur (comme le mode graphique d'un accordeur de studio) : les
     lignes des notes, celles de la gamme éclairées ; la voix entendue en pointillé clair, la voix accordée en braise.
     À droite, la note chantée en grand et l'écart en cents (entendu / corrigé). Dessous, le clavier de la tonalité (un clic
-    choisit la tonique, les touches de la gamme s'allument) et la gamme, puis le registre, HARD TUNE et FORMANT, et
-    les cinq potards. */
+    choisit la tonique, les touches de la gamme s'allument) et la gamme, puis le registre, et
+    les cinq potards. L'effet robot, c'est RETUNE SPEED à 0 et en dessous (jusqu'à -3). */
 class TuneKeyboard : public juce::Component
 {
 public:
@@ -3071,8 +3133,6 @@ public:
         addAndMakeVisible (keySel);
         addAndMakeVisible (scale);
         voice = &tabs (ids::tuneVoice, juce::StringArray { "SOPRANO", "ALTO / TENOR", "BARITONE" });
-        hard = &toggle (ids::tuneHard, "HARD TUNE");
-        formant = &toggle (ids::tuneFormant, "FORMANT");
         knobs = { &knob (ids::tuneRetune, "RETUNE SPEED"), &knob (ids::tuneHumanize, "HUMANIZE"), &knob (ids::tuneFlex, "FLEX-TUNE"),
                   &knob (ids::tuneVibrato, "NATURAL VIBRATO"), &knob (ids::tuneMix, "MIX") };
         hist.resize (kHist);
@@ -3109,22 +3169,23 @@ public:
         const float cellH = (104.0f + 53.0f) * u;
         auto knobRow = r.removeFromBottom (cellH);
         r.removeFromBottom (14.0f * u);
-        auto row2 = r.removeFromBottom (42.0f * u);
-        r.removeFromBottom (12.0f * u);
+        // le registre se range au bout de la rangée du clavier quand elle a la place, sinon il prend sa rangée dessous
+        const float keysW = std::min (420.0f * u, r.getWidth() * 0.45f), voiceW = voice->idealWidth (0.0f);
+        const bool oneRow = keysW + (18.0f + 130.0f + 12.0f + 280.0f + 24.0f) * u + voiceW <= r.getWidth();
+        juce::Rectangle<float> row2;
+        if (! oneRow) { row2 = r.removeFromBottom (42.0f * u); r.removeFromBottom (12.0f * u); }
         auto row1 = r.removeFromBottom (54.0f * u);
         r.removeFromBottom (16.0f * u);
+        if (oneRow) row2 = row1.removeFromRight (voiceW).withSizeKeepingCentre (voiceW, 42.0f * u);
         readout = r.removeFromRight (std::min (330.0f * u, r.getWidth() * 0.3f));
         r.removeFromRight (20.0f * u);
         screen = r;
-        keys.setBounds (row1.removeFromLeft (std::min (420.0f * u, row1.getWidth() * 0.45f)).toNearestInt());
+        keys.setBounds (row1.removeFromLeft (keysW).toNearestInt());
         row1.removeFromLeft (18.0f * u);
         keySel.setBounds (row1.removeFromLeft (std::min (row1.getWidth(), 130.0f * u)).withSizeKeepingCentre (std::min (row1.getWidth(), 130.0f * u), 42.0f * u).toNearestInt());
         row1.removeFromLeft (12.0f * u);
         scale.setBounds (row1.removeFromLeft (std::min (row1.getWidth(), 280.0f * u)).withSizeKeepingCentre (std::min (row1.getWidth(), 280.0f * u), 42.0f * u).toNearestInt());
-        auto place = [&] (juce::Component& c, float w) { c.setBounds (row2.removeFromLeft (std::min (w, row2.getWidth())).toNearestInt()); row2.removeFromLeft (14.0f * u); };
-        place (*voice, voice->idealWidth (0.0f));
-        place (*hard, hard->idealWidth());
-        place (*formant, formant->idealWidth());
+        voice->setBounds (row2.withWidth (std::min (voiceW, row2.getWidth())).toNearestInt());
         // cinq potards, ou les essentiels du mode simple, centrés
         const int nk = (int) knobs.size();
         const float gap = 10.0f * u, cw = (knobRow.getWidth() - 4.0f * gap) / 5.0f;
@@ -3286,7 +3347,6 @@ private:
     TuneKeyboard keys;
     ScaleSelector keySel, scale;
     GlassTabs* voice = nullptr;
-    GlassToggle *hard = nullptr, *formant = nullptr;
     std::vector<StarKnob*> knobs;
     std::vector<Pt> hist;
     int hpos = 0, quiet = 0;

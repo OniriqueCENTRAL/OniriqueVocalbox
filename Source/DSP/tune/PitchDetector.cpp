@@ -45,6 +45,9 @@ namespace
     constexpr float leapLimit = 0.10f, leapMargin = 3.0f, leapFloor = 0.04f;
     constexpr float equalRatioLeap = 0.35f, equalFloorLeap = 0.02f;
 
+    // Retour d'un multiple vers la vraie période : creux de la fraction franc, et nettement plus net que celui suivi.
+    constexpr float cleanFractionLimit = 0.2f, cleanFractionRatio = 0.8f;
+
     int orderFor (int length) noexcept
     {
         int order = 1;
@@ -150,6 +153,29 @@ int PitchDetector::leapTarget (int lo, int hi) const noexcept
             return -1;
 
     return best;
+}
+
+/** Une fraction exacte (1/2, 1/3, 1/4) de la période suivie, nette sur la mesure de l'instant et nettement plus nette
+    que la période suivie elle-même : on suivait un multiple de la vraie période. -1 sinon. */
+int PitchDetector::cleanFraction (int tracked, int lo) const noexcept
+{
+    if (tracked < 0)
+        return -1;
+
+    const float own = cmnd[(size_t) tracked];
+    for (int tau = tauMin; tau < lo; ++tau)
+    {
+        if (! (cmnd[(size_t) tau] <= cleanFractionLimit && cmnd[(size_t) tau] < own * cleanFractionRatio
+               && cmnd[(size_t) tau] <= cmnd[(size_t) tau - 1] && cmnd[(size_t) tau] <= cmnd[(size_t) tau + 1]))
+            continue;
+
+        const float ratio = std::log2 ((float) tracked / (float) tau);
+        for (const float k : { 1.0f, 1.5849625f, 2.0f })
+            if (std::abs (ratio - k) < 0.06f)
+                return tau;
+    }
+
+    return -1;
 }
 
 /** Un grand saut ne compte que vu deux mesures de suite au même endroit (à un quart de ton près) : sur une voix
@@ -367,8 +393,22 @@ PitchDetector::Result PitchDetector::analyse (const float* ring, int mask, std::
                 }
             }
 
+            // Sortie d'une voix éraillée : on suivait un multiple de la période (deux cycles inégaux), la voix
+            // redevient régulière et la mesure de l'instant trouve nette une fraction exacte de la période suivie.
+            // On y retourne en deux mesures : sur un multiple, le vocodeur pose ses grains tous les deux cycles et,
+            // dès que la note est décalée, la sortie alterne cycles longs et courts (un grognement à l'octave du dessous).
+            bool clean = false;
+            if (rival < 0)
+            {
+                rival = cleanFraction (tracked, lo);
+                clean = rival >= 0;
+            }
+
             if (rival >= 0)
             {
+                if (clean)
+                    framesNeeded = onsetRivalFrames;
+
                 if (rivalCount > 0 && std::abs (std::log2 ((float) rival / rivalTau)) < 0.08f)
                     ++rivalCount;
                 else
@@ -383,6 +423,8 @@ PitchDetector::Result PitchDetector::analyse (const float* ring, int mask, std::
                 {
                     pick = rival;
                     rivalCount = 0;
+                    if (clean)
+                        std::copy (cmnd.begin(), cmnd.begin() + tauMax + 1, evidence.begin());
                 }
             }
             else

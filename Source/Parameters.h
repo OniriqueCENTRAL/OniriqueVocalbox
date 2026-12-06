@@ -155,8 +155,7 @@ namespace ids
     // TUNER (le moteur d'ONIRIQUE TUNER), DE-CLICK, DE-BREATH, DE-REVERB
     inline constexpr const char* tuneOn = "tuneOn", *tuneKey = "tuneKey", *tuneScale = "tuneScale", *tuneRetune = "tuneRetune",
                                  *tuneHumanize = "tuneHumanize", *tuneFlex = "tuneFlex", *tuneVibrato = "tuneVibrato",
-                                 *tuneFormant = "tuneFormant", *tuneVoice = "tuneVoice", *tuneHard = "tuneHard",
-                                 *tuneMix = "tuneMix";
+                                 *tuneVoice = "tuneVoice", *tuneMix = "tuneMix";
     inline constexpr const char* dclkOn = "dclkOn", *dclkSens = "dclkSens", *dclkAmount = "dclkAmount", *dclkListen = "dclkListen";
     inline constexpr const char* dbrOn = "dbrOn", *dbrReduction = "dbrReduction", *dbrSens = "dbrSens", *dbrListen = "dbrListen";
     inline constexpr const char* drvOn = "drvOn", *drvAmount = "drvAmount", *drvTail = "drvTail", *drvAuto = "drvAuto", *drvListen = "drvListen";
@@ -704,25 +703,26 @@ inline void addParams (std::vector<std::unique_ptr<juce::RangedAudioParameter>>&
     p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::preampOutput, 1 }, "Preamp Output",
         NormalisableRange<float> (-12.0f, 12.0f, 0.1f), 0.0f, Attr().withLabel ("dB").withStringFromValueFunction (dbText)));
 
-    // ---- CL1B : seuil (celui du premier dB de réduction, en dB du 0 VU ; +20 = coupé), ratio, attaque, relâchement, gain, mix
+    // ---- OPTOBOX (l'ancien CL1B, mêmes identifiants : les projets gardent leurs réglages) : seuil (celui du premier dB de
+    //      réduction, en dB du 0 VU ; +20 = coupé), ratio, attaque, relâchement, gain, mix
     auto msText = [] (float v, int) { return v >= 1000.0f ? String (v / 1000.0f, 2) + " s" : String (v, v < 10.0f ? 1 : 0) + " ms"; };
-    p.push_back (mkParam<AudioParameterBool> (k, ParameterID { ids::cl1bOn, 1 }, "CL1B On", false));
-    p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::cl1bThreshold, 1 }, "CL1B Threshold",
+    p.push_back (mkParam<AudioParameterBool> (k, ParameterID { ids::cl1bOn, 1 }, "OptoBox On", false));
+    p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::cl1bThreshold, 1 }, "OptoBox Threshold",
         NormalisableRange<float> (-40.0f, 20.0f, 0.1f), 0.0f, Attr().withLabel ("dB").withStringFromValueFunction (dbText)));
     { NormalisableRange<float> r (2.0f, 10.0f, 0.01f); r.setSkewForCentre (4.0f);
-      p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::cl1bRatio, 1 }, "CL1B Ratio", r, 4.0f,
+      p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::cl1bRatio, 1 }, "OptoBox Ratio", r, 4.0f,
           Attr().withStringFromValueFunction ([] (float v, int) { return String (v, 1) + ":1"; }))); }
     { NormalisableRange<float> r (0.5f, 300.0f, 0.1f); r.setSkewForCentre (15.0f);
-      p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::cl1bAttack, 1 }, "CL1B Attack", r, 12.0f, Attr().withLabel ("ms").withStringFromValueFunction (msText))); }
+      p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::cl1bAttack, 1 }, "OptoBox Attack", r, 12.0f, Attr().withLabel ("ms").withStringFromValueFunction (msText))); }
     { NormalisableRange<float> r (50.0f, 10000.0f, 1.0f); r.setSkewForCentre (600.0f);
-      p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::cl1bRelease, 1 }, "CL1B Release", r, 700.0f, Attr().withLabel ("ms").withStringFromValueFunction (msText))); }
-    p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::cl1bGain, 1 }, "CL1B Gain",
+      p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::cl1bRelease, 1 }, "OptoBox Release", r, 700.0f, Attr().withLabel ("ms").withStringFromValueFunction (msText))); }
+    p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::cl1bGain, 1 }, "OptoBox Gain",
         NormalisableRange<float> (-24.0f, 30.0f, 0.1f), 0.0f, Attr().withLabel ("dB").withStringFromValueFunction (dbText)));
-    p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::cl1bMix, 1 }, "CL1B Mix",
+    p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::cl1bMix, 1 }, "OptoBox Mix",
         NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f, Attr().withLabel ("%").withStringFromValueFunction (pctText)));
 
-    // ---- TUNER : tonalité, gamme, vitesse de correction (Retune), Humanize, Flex-Tune, Natural Vibrato, formants, registre,
-    //      toujours en HQ (le plus transparent), HARD TUNE (l'effet robot), MIX
+    // ---- TUNER : tonalité, gamme, vitesse de correction (Retune), Humanize, Flex-Tune, Natural Vibrato, registre,
+    //      toujours en HQ (le plus transparent), MIX ; l'effet robot, c'est Retune à 0 et en dessous (jusqu'à -3)
     p.push_back (mkParam<AudioParameterBool> (k, ParameterID { ids::tuneOn, 1 }, "Tuner On", false));
     p.push_back (mkParam<AudioParameterChoice> (k, ParameterID { ids::tuneKey, 1 }, "Tuner Key",
         StringArray { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 0));
@@ -747,10 +747,8 @@ inline void addParams (std::vector<std::unique_ptr<juce::RangedAudioParameter>>&
         NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f, Attr().withLabel ("%").withStringFromValueFunction (pctText)));
     p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::tuneVibrato, 1 }, "Tuner Natural Vibrato",
         NormalisableRange<float> (-100.0f, 100.0f, 0.1f), 0.0f, Attr().withLabel ("%").withStringFromValueFunction (pctText)));
-    p.push_back (mkParam<AudioParameterBool> (k, ParameterID { ids::tuneFormant, 1 }, "Tuner Formant", false));
     p.push_back (mkParam<AudioParameterChoice> (k, ParameterID { ids::tuneVoice, 1 }, "Tuner Voice",
         StringArray { "SOPRANO", "ALTO / TENOR", "BARITONE" }, 1));
-    p.push_back (mkParam<AudioParameterBool> (k, ParameterID { ids::tuneHard, 1 }, "Tuner Hard Tune", false));
     p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::tuneMix, 1 }, "Tuner Mix",
         NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f, Attr().withLabel ("%").withStringFromValueFunction (pctText)));
 
