@@ -471,7 +471,7 @@ inline void addParams (std::vector<std::unique_ptr<juce::RangedAudioParameter>>&
         NormalisableRange<float> atk (1.0f, 200.0f, 0.1f), rel (20.0f, 2000.0f, 1.0f);
         atk.setSkewForCentre (20.0f);
         rel.setSkewForCentre (250.0f);
-        auto ms = [] (float v, int) { return v >= 1000.0f ? String (v / 1000.0f, 2) + " s" : String (v, v < 10.0f ? 1 : 0) + " ms"; };
+        auto ms = [] (float v, int) { return v >= 1000.0f ? String (v / 1000.0f, 2) + " s" : (v < 10.0f ? String (v, 1) : String (roundToInt (v))) + " ms"; };
         p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::mbAttack, 1 }, "Multiband Attack", atk, 15.0f,
                                                             Attr().withLabel ("ms").withStringFromValueFunction (ms)));
         p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::mbRelease, 1 }, "Multiband Release", rel, 200.0f,
@@ -570,7 +570,7 @@ inline void addParams (std::vector<std::unique_ptr<juce::RangedAudioParameter>>&
         NormalisableRange<float> (0.0f, 80.0f, 0.1f), 24.0f,
         Attr().withLabel ("dB").withStringFromValueFunction ([] (float v, int) { return v >= 79.5f ? String ("MUTE") : "-" + String (v, 1) + " dB"; })));
     {
-        auto msText = [] (float v, int) { return v >= 1000.0f ? String (v / 1000.0f, 2) + " s" : String (v, v < 10.0f ? 1 : 0) + " ms"; };
+        auto msText = [] (float v, int) { return v >= 1000.0f ? String (v / 1000.0f, 2) + " s" : (v < 10.0f ? String (v, 1) : String (roundToInt (v))) + " ms"; };
         NormalisableRange<float> atk (0.1f, 50.0f, 0.01f), hold (0.0f, 500.0f, 1.0f), rel (10.0f, 2000.0f, 1.0f);
         atk.setSkewForCentre (3.0f);
         hold.setSkewForCentre (100.0f);
@@ -705,7 +705,7 @@ inline void addParams (std::vector<std::unique_ptr<juce::RangedAudioParameter>>&
 
     // ---- OPTOBOX (l'ancien CL1B, mêmes identifiants : les projets gardent leurs réglages) : seuil (celui du premier dB de
     //      réduction, en dB du 0 VU ; +20 = coupé), ratio, attaque, relâchement, gain, mix
-    auto msText = [] (float v, int) { return v >= 1000.0f ? String (v / 1000.0f, 2) + " s" : String (v, v < 10.0f ? 1 : 0) + " ms"; };
+    auto msText = [] (float v, int) { return v >= 1000.0f ? String (v / 1000.0f, 2) + " s" : (v < 10.0f ? String (v, 1) : String (roundToInt (v))) + " ms"; };
     p.push_back (mkParam<AudioParameterBool> (k, ParameterID { ids::cl1bOn, 1 }, "OptoBox On", false));
     p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::cl1bThreshold, 1 }, "OptoBox Threshold",
         NormalisableRange<float> (-40.0f, 20.0f, 0.1f), 0.0f, Attr().withLabel ("dB").withStringFromValueFunction (dbText)));
@@ -738,7 +738,7 @@ inline void addParams (std::vector<std::unique_ptr<juce::RangedAudioParameter>>&
           Attr().withLabel ("ms").withStringFromValueFunction ([] (float v, int)
           {
               if (v < -0.05f) return String (v, 1);   // l'accroche anticipée : un cran, pas une durée
-              return String (std::max (0.0f, v), v < 10.0f ? 1 : 0) + " ms";
+              return (v < 10.0f ? String (std::max (0.0f, v), 1) : String (roundToInt (v))) + " ms";
           })
           .withValueFromStringFunction ([] (const String& t) { return t.retainCharacters ("-0123456789.,").replaceCharacter (',', '.').getFloatValue(); }))); }
     p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::tuneHumanize, 1 }, "Tuner Humanize",

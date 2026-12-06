@@ -345,7 +345,7 @@ void ChainStrip::paint (juce::Graphics& g)
         {
             const float fade = 1.0f - t.hover;
             const auto vf = ui::css (ui::Face::mono, 8.5f * u, 0.06f);
-            const juce::String val = juce::String::fromUTF8 ("−") + juce::String (t.meter, t.meter < 10.0f ? 1 : 0);
+            const juce::String val = juce::String::fromUTF8 ("−") + (t.meter < 10.0f ? juce::String (t.meter, 1) : juce::String (juce::roundToInt (t.meter)));   // String (x, 0) = toutes les décimales
             const float vw = ui::textWidth (vf, val) + 2.0f;
             const auto track = juce::Rectangle<float> (led.getRight() + 8.0f * u, led.getCentreY() - 1.5f * u,
                                                        r.getRight() - pad - vw - 6.0f * u - (led.getRight() + 8.0f * u), 3.0f * u);

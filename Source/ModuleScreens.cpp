@@ -435,7 +435,7 @@ private:
                 title = utf8 ("DE-BREATH · LES RESPIRATIONS BAISSÉES EN BRAISE");
                 legend = { { utf8 ("GARDÉ"), cMist }, { utf8 ("BAISSÉ"), cEmber } };
                 stat = (red > 1.0f ? utf8 ("RESPIRATION −") + juce::String (red, 1) + " dB" : juce::String ("VOIX"))
-                     + dot + utf8 ("RÉDUCTION −") + juce::String (get (ids::dbrReduction), 0) + " dB" + (get (ids::dbrListen) > 0.5f ? dot + "LISTEN" : juce::String());
+                     + dot + utf8 ("RÉDUCTION −") + juce::String (juce::roundToInt (get (ids::dbrReduction))) + " dB" + (get (ids::dbrListen) > 0.5f ? dot + "LISTEN" : juce::String());
                 break;
             case modules::dereverb:
             {
