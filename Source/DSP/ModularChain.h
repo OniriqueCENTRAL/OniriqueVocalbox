@@ -12,6 +12,7 @@
 #include "DeClick.h"
 #include "DeBreath.h"
 #include "DeReverb.h"
+#include "WordFx.h"     // MOTS : les effets posés sur des mots de la prise
 
 
 namespace onirique
@@ -167,10 +168,14 @@ protected:
     // les macros (-1 .. +1) : TENUE pousse les compresseurs, ESPACE les retours, CHALEUR le préampli
     std::atomic<float> *mHold = nullptr, *mSpace = nullptr, *mWarm = nullptr;
     bool variableLatency = false;   // TUNER : sa latence suit le registre
+    int upstream = 0;               // la latence des modules d'avant (cadence de l'hôte) : MOTS se recale sur la ligne de temps
     static float macro (std::atomic<float>* p) noexcept { return p != nullptr ? juce::jlimit (-1.0f, 1.0f, p->load (std::memory_order_relaxed) * 0.01f) : 0.0f; }
 
     friend class ModularChain;
 };
+
+// la position du DAW pour le morceau de bloc en cours (MOTS) : posée par la chaîne avant chaque morceau
+struct HostClock { bool playing = false; int64_t sample = 0; };
 
 namespace chainmods
 {
@@ -742,6 +747,34 @@ private:
     correction : la voix garde sa justesse et ses inflexions, seulement plus haut ou plus bas. FORMANT déplace le timbre
     (gorge plus courte ou plus longue) sans toucher à la hauteur. SNAP accroche au demi-ton, ROBOT fige chaque phrase sur
     sa première note. DRIVE sature la voix décalée seule ; MIX la remet sur la voix d'origine (alignée). Latence fixe. */
+//------------------------------------------------------------------------------ MOTS
+/*  Les effets posés sur des mots de la prise (WordFx.h). Le temps de la ligne de temps vient de la chaîne ; les mots ont été
+    reconnus sur la voix qui ENTRE dans VOCALBOX : on retire la latence des modules placés avant lui. */
+class WordsM final : public ChainModule
+{
+public:
+    WordsM (juce::AudioProcessorValueTreeState& s, int k, const std::atomic<double>& tempo, const HostClock& c)
+        : ChainModule (s, modules::words, k), bpm (tempo), clock (c)
+    {
+        intensity = raw (ids::wordsIntensity);
+    }
+    words::FxEngine fx;
+
+private:
+    void prepareEngine (double rate, int, int) override { fs = rate; fx.prepare (rate); }
+    void updateEngine (bool, bool) noexcept override {}
+    void processEngine (float* const* ch, int numCh, int n) noexcept override
+    {
+        const double t0 = (double) (clock.sample - upstream) / fs;
+        fx.process (ch, numCh, n, t0, clock.playing, bpm.load (std::memory_order_relaxed), f (intensity) * 0.01f);
+    }
+    void resetEngine() noexcept override { fx.reset(); }
+
+    const std::atomic<double>& bpm;
+    const HostClock& clock;
+    std::atomic<float>* intensity = nullptr;
+};
+
 class PitcherM final : public ChainModule
 {
 public:
@@ -1166,6 +1199,7 @@ public:
             put (modules::debreath, new DeBreathM (s, k));
             put (modules::dereverb, new DeReverbM (s, k));
             put (modules::pitcher, new PitcherM (s, k));
+            put (modules::words, new WordsM (s, k, tempo, clock));
             static_cast<CreativeFx*> (module (modules::creative, k))->setParts (module (modules::doubler, k), module (modules::chorus, k),
                                                                               module (modules::flanger, k), module (modules::phone, k));
         }
@@ -1233,6 +1267,9 @@ public:
     // latence qu'aurait une chaîne donnée (thread de l'interface, pour l'annoncer dès le changement)
     int latencyFor (const modules::Chain& c) const noexcept { Plan p; build (c, p); return p.latency; }
 
+    // la position du DAW au début du bloc (MOTS)
+    void setClock (bool playing, int64_t sample) noexcept { clock.playing = playing; blockStart = sample; }
+
     void process (float* const* ch, int numCh, int n) noexcept
     {
         modules::Chain now;
@@ -1250,6 +1287,7 @@ public:
         {
             const int m = std::min (kChunk, n - pos);
             float* c[2] { ch[0] + pos, numCh > 1 ? ch[1] + pos : nullptr };
+            clock.sample = blockStart + pos;
             processChunk (c, numCh, m);
         }
     }
@@ -1328,6 +1366,17 @@ private:
             if (! was) next.steps[(size_t) j].m->arrive();
         }
         plan = next;
+        {
+            int up = 0;
+            for (int j = 0; j < plan.count;)
+            {
+                if (! plan.steps[(size_t) j].over) { plan.steps[(size_t) j].m->upstream = up; up += plan.steps[(size_t) j].m->getLatencySamples(); ++j; continue; }
+                int sum = 0;
+                const int end = segmentEnd (plan, j);
+                for (; j < end; ++j) { plan.steps[(size_t) j].m->upstream = up; sum += plan.steps[(size_t) j].m->getLatencySamples(); }
+                up += osLatencyHost + (sum + padFor (sum)) / osFactor;
+            }
+        }
         planVariable = false;
         for (int j = 0; j < plan.count; ++j) planVariable = planVariable || plan.steps[(size_t) j].m->variableLatency;
         for (auto& d : dryDelay) d.setLength (plan.latency);
@@ -1504,6 +1553,8 @@ private:
 
     juce::AudioProcessorValueTreeState& apvts;
     std::array<std::unique_ptr<ChainModule>, kModules> mods;
+    HostClock clock;            // MOTS : la position du DAW du morceau de bloc en cours
+    int64_t blockStart = 0;
     std::atomic<float>* pSlot[kSlots] {};
     std::atomic<float> *pInput = nullptr, *pOutput = nullptr, *pAutoGain = nullptr, *pBypass = nullptr;
 

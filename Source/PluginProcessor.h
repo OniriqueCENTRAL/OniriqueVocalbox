@@ -9,6 +9,7 @@
 #include "DSP/ModularChain.h"
 #include "DSP/SpectrumTap.h"
 #include "StockPresets.h"
+#include "Words/WordTrack.h"
 #include <map>
 
 class OniriqueVocalBoxAudioProcessor : public juce::AudioProcessor,
@@ -126,6 +127,12 @@ public:
         if (! arr.isArray()) { learnPayload.getDynamicObject()->setProperty ("refine", juce::Array<juce::var>()); arr = learnPayload["refine"]; }
         if (auto* a = arr.getArray(); a != nullptr && a->size() < 12) a->add (text.substring (0, 200));
     }
+    // MOTS : la voix gardée en fond pendant que le DAW joue, ses mots reconnus au fil du mix, leurs effets (thread de
+    // l'interface ; voir Words/WordTrack.h)
+    onirique::words::Track& wordTrack() noexcept { return *words; }
+    double playheadSeconds() const noexcept { return playSeconds.load (std::memory_order_relaxed); }
+    bool isHostPlaying() const noexcept { return hostPlaying.load (std::memory_order_relaxed); }
+
     // AUTO MIX vient de monter la chaîne : l'interface ouvre l'écran AUTO MIX (les macros, affiner en mots)
     std::atomic<bool> showMixPage { false };
 
@@ -202,6 +209,11 @@ private:
     std::atomic<int> capPos { 0 };
     std::atomic<bool> capturing { false };
     int capLen = 0;
+    // MOTS (la capture avant le suivi : le suivi part le premier)
+    onirique::words::Capture wordCapture;
+    std::unique_ptr<onirique::words::Track> words;
+    std::atomic<double> playSeconds { 0.0 };
+    std::atomic<bool> hostPlaying { false };
 
 public:
     /** Licence ONIRIQUE (acheté, essai, démo) : voir License/LicenseGuard.h. */

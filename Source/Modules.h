@@ -20,6 +20,7 @@ enum Type
     preamp, cl1b,   // ajoutés à la fin : les codes des anciennes chaînes ne changent pas (cl1b : l'extension OPTOBOX)
     tuner, declick, debreath, dereverb,
     pitcher,
+    words,   // MOTS : des effets sur les mots choisis de la prise (un seul exemplaire)
     numTypes
 };
 
@@ -65,6 +66,7 @@ inline const Info& info (int type)
         { "BREATH",   "DE-BREATH",        "Respirations baissées, pas coupées",        0, host,        ids::dbrOn },
         { "DE-VERB",  "DE-REVERB",        "La pièce retirée de la voix",               0, host,        ids::drvOn },
         { "PITCHER",  "PITCHER",          "Ta voix décalée : hauteur, formants, robot", 3, host, ids::pchOn },
+        { "MOTS",     "MOTS",             "Des effets sur les mots que tu choisis",     3, host, ids::wordsOn },
     };
     return table[juce::jlimit (0, (int) numTypes - 1, type)];
 }
@@ -117,6 +119,7 @@ inline const std::vector<juce::String>& paramIds (int type)
         add (dereverb, { ids::drvOn, ids::drvAmount, ids::drvTail, ids::drvAuto, ids::drvListen });
         add (pitcher, { ids::pchOn, ids::pchPitch, ids::pchFormant, ids::pchDetune, ids::pchDrive, ids::pchRobot,
                         ids::pchSnap, ids::pchMix });
+        add (words, { ids::wordsOn, ids::wordsIntensity });
         return t;
     }();
     return table[(size_t) juce::jlimit (0, (int) numTypes - 1, type)];
@@ -127,6 +130,8 @@ inline int code (int type, int instance) noexcept { return type * kInstances + i
 inline int typeOf (int c) noexcept { return c > 0 ? (c - 1) / kInstances : -1; }
 inline int instanceOf (int c) noexcept { return c > 0 ? (c - 1) % kInstances : -1; }
 inline bool valid (int c) noexcept { return c > 0 && c <= numTypes * kInstances; }
+// combien d'exemplaires d'un module la chaîne peut avoir (MOTS : un seul, les effets sont posés sur les mots de la prise)
+inline int maxInstances (int type) noexcept { return type == words ? 1 : kInstances; }
 
 // les effets que CREATIVE FX regroupait : de nouveau des modules à part dans le + ; CREATIVE FX ne s'ajoute plus, mais une
 // chaîne qui l'a encore (pas la place de le séparer) le garde et l'entend comme avant
