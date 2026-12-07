@@ -159,6 +159,16 @@ FetchContent_Declare(
     GIT_TAG        v1.9.6
     GIT_SHALLOW    ON)
 FetchContent_MakeAvailable(whisper)
+# Mac : ggml se sert de std::filesystem (macOS 10.15) pour charger des modules externes, ce que cette version statique ne fait
+# jamais. Seules ses bibliothèques visent 10.15 ; le plugin reste à 10.13 et MOTS ne démarre pas avant 10.15 (cannotRunReason).
+if(APPLE)
+    foreach(t ggml ggml-base ggml-cpu ggml-blas whisper)
+        if(TARGET ${t})
+            set_target_properties(${t} PROPERTIES XCODE_ATTRIBUTE_MACOSX_DEPLOYMENT_TARGET "10.15")
+            target_compile_options(${t} PRIVATE -mmacosx-version-min=10.15)
+        endif()
+    endforeach()
+endif()
 
 # le modèle (small multilingue, q5_1, 190 Mo, non versionné) : Resources/models/, DANS le plugin (Windows : ressource lue
 # en place, rien n'est écrit sur le disque ; Mac : Contents/Resources)

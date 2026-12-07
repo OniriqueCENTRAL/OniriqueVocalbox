@@ -158,6 +158,9 @@ juce::String cannotRunReason()
    #if JUCE_WINDOWS   // ggml y est compilé pour AVX2 (Mac : code générique, rien à vérifier)
     if (! juce::SystemStats::hasAVX2() || ! juce::SystemStats::hasFMA3())
         return juce::String::fromUTF8 ("Ton processeur est trop ancien pour reconnaître les mots (il lui manque AVX2).");
+   #elif JUCE_MAC   // ggml est compilé pour macOS 10.15 (voir CMakeLists) : on ne l'appelle pas avant
+    if (juce::SystemStats::getOperatingSystemType() < juce::SystemStats::MacOSX_10_15)
+        return juce::String::fromUTF8 ("MOTS demande macOS 10.15 (Catalina) ou plus récent.");
    #endif
     const auto m = findModel();
     if (m.data == nullptr && ! m.file.existsAsFile())
