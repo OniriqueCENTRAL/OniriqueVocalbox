@@ -4816,6 +4816,7 @@ static std::unique_ptr<ModulePanel> buildModulePanel (OniriqueVocalBoxAudioProce
         }
         case modules::cl1b: return std::make_unique<Cl1bPanel> (p, code);
         case modules::tuner: return std::make_unique<TunerPanel> (p, code);
+        case modules::words: return createWordsPanel (p, code);
         case modules::declick:
         {
             auto s = stdPanel (p, code, std::make_unique<WaveViz> (p, code));
