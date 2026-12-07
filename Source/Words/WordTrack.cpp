@@ -61,7 +61,12 @@ void Track::tick (bool playing, bool recognise)
         if (ok) merge (a, b, std::move (got));
         else if (err.isNotEmpty()) { const juce::ScopedLock l (lock); lastError = err; errorAt = juce::Time::getMillisecondCounterHiRes(); ++revision; }
     }
-    if (! inFlight && recognise) schedule (playing);
+    if (! inFlight && recognise && cannotRunReason().isEmpty())
+    {
+        // le modèle d'abord (téléchargé une fois, en fond) : la voix continue d'être gardée en attendant
+        if (engine->modelReady()) schedule (playing);
+        else engine->requestModel();
+    }
 }
 
 void Track::syncCapture()

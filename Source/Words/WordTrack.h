@@ -179,6 +179,7 @@ public:
     float busyProgress() const;
     int pendingSeconds() const noexcept { return pendingSec; }
     juce::String error() const { const juce::ScopedLock l (lock); return lastError; }
+    ModelStatus modelStatus() const { return engine->modelStatus(); }
 
     // ---- les effets (fil de l'interface)
     void setFx (const std::vector<int>& indices, int fx, float amount);

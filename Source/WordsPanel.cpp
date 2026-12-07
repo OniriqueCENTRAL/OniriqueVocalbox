@@ -467,6 +467,14 @@ private:
     juce::String statusText() const
     {
         if (cantRun.isNotEmpty()) return cantRun;
+        const auto ms = track.modelStatus();
+        if (ms.state == words::ModelStatus::failed) return ms.error;
+        if (ms.state != words::ModelStatus::ready)
+        {
+            juce::String s = u8 ("TÉLÉCHARGEMENT DU MODÈLE DES MOTS, UNE SEULE FOIS");
+            if (ms.progress >= 0.0f) s << u8 (" · ") << juce::roundToInt (ms.progress * 100.0f) << " %";
+            return s;
+        }
         const auto err = track.error();
         if (err.isNotEmpty()) return err;
         if (value (ids::wordsOn) < 0.5f && ! ws.empty()) return u8 ("MODULE ÉTEINT · LES EFFETS DES MOTS NE JOUENT PAS");
@@ -488,16 +496,18 @@ private:
         g.setFont (ui::css (ui::Face::mono, 10.0f * u, 0.16f));
         g.drawText (u8 ("LES MOTS DE TA PRISE, RECONNUS EN FOND · CHOISIS-LES, DONNE-LEUR UN EFFET"), head, juce::Justification::centredLeft, false);
         // l'état, à droite, avec un point qui bat pendant la reconnaissance
-        const bool bad = cantRun.isNotEmpty() || track.error().isNotEmpty();
+        const auto ms = track.modelStatus();
+        const bool bad = cantRun.isNotEmpty() || track.error().isNotEmpty() || ms.state == words::ModelStatus::failed;
+        const bool working = track.busy() || ms.state == words::ModelStatus::downloading;
         g.setFont (ui::css (ui::Face::mono, 10.0f * u, 0.12f));
         const float tw = ui::textWidth (g.getCurrentFont(), shownStatus);
         auto st = head.withTrimmedLeft (head.getWidth() - tw - 4.0f * u);
         g.setColour (bad ? wPink : wMist.withAlpha (0.75f));
         g.drawText (shownStatus, st, juce::Justification::centredRight, false);
         const auto dot = juce::Rectangle<float> (st.getX() - 14.0f * u, head.getCentreY() - 3.5f * u, 7.0f * u, 7.0f * u);
-        g.setColour (bad ? wPink : track.busy() ? wEmber : wMist.withAlpha (env.empty() ? 0.25f : 0.6f));
+        g.setColour (bad ? wPink : working ? wEmber : wMist.withAlpha (env.empty() ? 0.25f : 0.6f));
         g.fillEllipse (dot);
-        if (track.busy()) ui::softGlowEllipse (g, dot, wEmber.withAlpha (0.7f), 8.0f * u);
+        if (working) ui::softGlowEllipse (g, dot, wEmber.withAlpha (0.7f), 8.0f * u);
         // cinq lignes de portée en braise sous le titre
         for (int i = 0; i < 5; ++i)
         {

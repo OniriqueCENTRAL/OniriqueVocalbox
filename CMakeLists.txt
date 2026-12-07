@@ -170,35 +170,8 @@ if(APPLE)
     endforeach()
 endif()
 
-# le modèle (small multilingue, q5_1, 190 Mo, non versionné) : Resources/models/, DANS le plugin (Windows : ressource lue
-# en place, rien n'est écrit sur le disque ; Mac : Contents/Resources)
-set(ONIRIQUE_WORDS_MODEL "${CMAKE_CURRENT_SOURCE_DIR}/Resources/models/ggml-small-q5_1.bin")
-if(EXISTS "${ONIRIQUE_WORDS_MODEL}")
-    if(WIN32)
-        file(TO_NATIVE_PATH "${ONIRIQUE_WORDS_MODEL}" ONIRIQUE_WORDS_MODEL_NATIVE)
-        string(REPLACE "\\" "\\\\" ONIRIQUE_WORDS_MODEL_RC "${ONIRIQUE_WORDS_MODEL_NATIVE}")
-        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/words_model.rc" "WHISPER_MODEL RCDATA \"${ONIRIQUE_WORDS_MODEL_RC}\"
-")
-        foreach(fmt VST3 Standalone)
-            if(TARGET OniriqueVocalBox_${fmt})
-                target_sources(OniriqueVocalBox_${fmt} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/words_model.rc")
-            endif()
-        endforeach()
-    endif()
-    foreach(fmt VST3 AU)
-        if(TARGET OniriqueVocalBox_${fmt})
-            add_custom_command(TARGET OniriqueVocalBox_${fmt} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:OniriqueVocalBox_${fmt}>/../Resources"
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ONIRIQUE_WORDS_MODEL}" "$<TARGET_FILE_DIR:OniriqueVocalBox_${fmt}>/../Resources/")
-        endif()
-    endforeach()
-    if(TARGET OniriqueVocalBox_Standalone)
-        add_custom_command(TARGET OniriqueVocalBox_Standalone POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ONIRIQUE_WORDS_MODEL}" "$<TARGET_FILE_DIR:OniriqueVocalBox_Standalone>/")
-    endif()
-else()
-    message(WARNING "Modèle des mots absent (${ONIRIQUE_WORDS_MODEL}) : le module MOTS ne pourra pas reconnaître les mots")
-endif()
+# le modèle (small multilingue, q5_1, 190 Mo) n'est PAS dans le plugin : il est téléchargé une fois, au premier module MOTS,
+# et rangé pour toutes les versions (WordRecognizer.cpp). Le plugin garde sa taille et chaque mise à jour reste légère.
 
 target_link_libraries(OniriqueVocalBox
     PRIVATE
@@ -206,6 +179,7 @@ target_link_libraries(OniriqueVocalBox
         onirique_demucs
         juce::juce_audio_utils
         juce::juce_dsp
+        juce::juce_cryptography   # MOTS : l'empreinte SHA-256 du modèle téléchargé
         OniriqueAssets
     PUBLIC
         juce::juce_recommended_config_flags

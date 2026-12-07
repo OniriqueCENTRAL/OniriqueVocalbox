@@ -5,8 +5,9 @@
 #include <memory>
 #include <vector>
 
-/*  MOTS : la reconnaissance des mots de la voix (whisper.cpp, modèle « small » multilingue livré dans le plugin). Tout se
-    passe sur l'ordinateur : ni serveur, ni envoi.
+/*  MOTS : la reconnaissance des mots de la voix (whisper.cpp, modèle « small » multilingue). Tout se passe sur l'ordinateur :
+    la voix n'est envoyée nulle part. Le modèle (190 Mo) n'est pas dans le plugin : il est téléchargé une seule fois, au premier
+    module MOTS, vérifié, et gardé pour toutes les versions.
 
     UN SEUL moteur pour tout le DAW (toutes les VOCALBOX ouvertes) : un fil de basse priorité qui traite un passage à la fois,
     avec peu de cœurs, pour que le son et l'interface ne sentent rien. Le modèle est chargé au premier passage et libéré
@@ -24,8 +25,18 @@ struct Word
     float amount = 0.7f;
 };
 
-// le modèle est-il là (livré dans le plugin) et le processeur peut-il le faire tourner ; vide : oui, sinon la raison
+// cet ordinateur peut-il faire tourner la reconnaissance (processeur, système) ; vide : oui, sinon la raison
 juce::String cannotRunReason();
+// où le modèle est rangé une fois téléchargé
+juce::File modelFile();
+
+struct ModelStatus
+{
+    enum State { missing = 0, downloading, ready, failed };
+    State state = missing;
+    float progress = -1.0f;   // 0..1 pendant le téléchargement, -1 inconnu
+    juce::String error;
+};
 
 // un passage à reconnaître (16 kHz, mono), où il commence sur la ligne de temps ; done est appelé SUR LE FIL DU MOTEUR
 struct Job
@@ -47,6 +58,10 @@ public:
     void forget (const void* owner);
     // la part du passage en cours (0..1) pour ce propriétaire, -1 s'il n'a rien en cours
     float progressOf (const void* owner) const;
+    // le modèle : son état, et son téléchargement (une fois, en fond ; sans effet s'il est là ou déjà en route)
+    ModelStatus modelStatus() const;
+    bool modelReady() const noexcept;
+    void requestModel();
 
 private:
     struct Impl;

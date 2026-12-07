@@ -7,40 +7,28 @@
 #include <condition_variable>
 #include <deque>
 #include <mutex>
-
-#if JUCE_WINDOWS
- #define WIN32_LEAN_AND_MEAN
- #define NOMINMAX
- #include <windows.h>
-#endif
+#include <juce_cryptography/juce_cryptography.h>
 
 namespace onirique::words
 {
 namespace
 {
 const char* const kModelName = "ggml-small-q5_1.bin";
+constexpr juce::int64 kModelSize = 190085487;
+const char* const kModelSha = "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb";
+// le dépôt officiel de whisper.cpp (licence MIT) : le fichier est vérifié par sa taille et son empreinte avant usage
+const char* const kModelUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin";
 
-// le modèle : Windows, dans le plugin même (ressource lue en place, rien n'est écrit sur le disque) ; Mac, dans
-// Contents/Resources ; sinon à côté du binaire
-struct ModelBytes { const void* data = nullptr; size_t size = 0; juce::File file; };
+struct ModelBytes { juce::File file; };
 
+// le modèle téléchargé (vérifié à son arrivée : ici, seule la taille est contrôlée) ; sinon à côté du binaire (bancs d'essai)
 ModelBytes findModel()
 {
     ModelBytes m;
-   #if JUCE_WINDOWS
-    auto h = (HMODULE) juce::Process::getCurrentModuleInstanceHandle();
-    if (HRSRC res = FindResourceW (h, L"WHISPER_MODEL", MAKEINTRESOURCEW (10)))   // 10 = RT_RCDATA
-    {
-        const DWORD size = SizeofResource (h, res);
-        if (HGLOBAL g = LoadResource (h, res))
-            if (const void* bytes = LockResource (g); bytes != nullptr && size > 1000000) { m.data = bytes; m.size = size; return m; }
-    }
-   #endif
+    if (const auto f = modelFile(); f.existsAsFile() && f.getSize() == kModelSize) { m.file = f; return m; }
     const auto bin = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory();
-    for (const auto& f : { bin.getSiblingFile ("Resources").getChildFile (kModelName), bin.getChildFile (kModelName),
-                           bin.getChildFile ("Resources").getChildFile (kModelName),
-                           juce::File::getSpecialLocation (juce::File::commonApplicationDataDirectory).getChildFile ("Onirique/models").getChildFile (kModelName) })
-        if (f.existsAsFile() && f.getSize() > 1000000) { m.file = f; return m; }
+    for (const auto& f : { bin.getSiblingFile ("Resources").getChildFile (kModelName), bin.getChildFile (kModelName) })
+        if (f.existsAsFile() && f.getSize() == kModelSize) { m.file = f; return m; }
     return m;
 }
 
@@ -153,6 +141,16 @@ bool recognise (whisper_context* ctx, const std::vector<float>& x, Run& run, std
 }
 } // namespace
 
+juce::File modelFile()
+{
+   #if JUCE_WINDOWS
+    const auto base = juce::File::getSpecialLocation (juce::File::windowsLocalAppData);   // pas dans le profil itinérant
+   #else
+    const auto base = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Application Support");
+   #endif
+    return base.getChildFile ("Onirique").getChildFile ("models").getChildFile (kModelName);
+}
+
 juce::String cannotRunReason()
 {
    #if JUCE_WINDOWS   // ggml y est compilé pour AVX2 (Mac : code générique, rien à vérifier)
@@ -162,18 +160,20 @@ juce::String cannotRunReason()
     if (juce::SystemStats::getOperatingSystemType() < juce::SystemStats::MacOSX_10_15)
         return juce::String::fromUTF8 ("MOTS demande macOS 10.15 (Catalina) ou plus récent.");
    #endif
-    const auto m = findModel();
-    if (m.data == nullptr && ! m.file.existsAsFile())
-        return juce::String::fromUTF8 ("Le modèle des mots manque dans cette installation : réinstalle VOCALBOX depuis ONIRIQUE CENTRAL.");
     return {};
 }
 
 //==============================================================================
 struct Engine::Impl : public juce::Thread
 {
-    Impl() : juce::Thread ("ONIRIQUE MOTS") { startThread (juce::Thread::Priority::low); }
+    Impl() : juce::Thread ("ONIRIQUE MOTS")
+    {
+        if (findModel().file.existsAsFile()) mstate.store (ModelStatus::ready);
+        startThread (juce::Thread::Priority::low);
+    }
     ~Impl() override
     {
+        if (fetcher != nullptr) { fetcher->signalThreadShouldExit(); fetcher->stopThread (25000); }
         signalThreadShouldExit();
         cancelCurrent.store (true);
         cv.notify_all();
@@ -213,11 +213,15 @@ struct Engine::Impl : public juce::Thread
             if (ok && ctx == nullptr)
             {
                 const auto model = findModel();
+                if (! model.file.existsAsFile()) { ok = false; error = juce::String::fromUTF8 ("Le modèle des mots n'est pas encore là."); }
+            }
+            if (ok && ctx == nullptr)
+            {
+                const auto model = findModel();
                 auto cp = whisper_context_default_params();
                 cp.use_gpu = false;
                 cp.flash_attn = false;
-                ctx = model.data != nullptr ? whisper_init_from_buffer_with_params (const_cast<void*> (model.data), model.size, cp)
-                                            : whisper_init_from_file_with_params (model.file.getFullPathName().toRawUTF8(), cp);
+                ctx = whisper_init_from_file_with_params (model.file.getFullPathName().toRawUTF8(), cp);
                 if (ctx == nullptr) { ok = false; error = juce::String::fromUTF8 ("Le modèle des mots n'a pas pu se charger (mémoire pleine ?)."); }
             }
             if (ok)
@@ -259,6 +263,101 @@ struct Engine::Impl : public juce::Thread
         return current == owner ? progress.load() : -1.0f;
     }
 
+    //==========================================================================
+    // le modèle : téléchargé une fois, par un seul fil (et une seule application à la fois), vérifié, rangé pour toutes
+    // les versions de VOCALBOX
+    struct Fetcher : public juce::Thread
+    {
+        explicit Fetcher (Impl& o) : juce::Thread ("ONIRIQUE MOTS MODELE"), owner (o) {}
+
+        void run() override
+        {
+            const auto target = modelFile();
+            target.getParentDirectory().createDirectory();
+            owner.setModel (ModelStatus::downloading, 0.0f, {});
+            juce::InterProcessLock ipl ("OniriqueMotsModele");
+            while (! ipl.enter (0))   // une autre application du DAW le télécharge déjà : on attend son fichier
+            {
+                owner.setModel (ModelStatus::downloading, -1.0f, {});
+                if (target.existsAsFile() && target.getSize() == kModelSize) { owner.setModel (ModelStatus::ready, 1.0f, {}); return; }
+                if (threadShouldExit()) return;
+                wait (2000);
+            }
+            if (target.existsAsFile() && target.getSize() == kModelSize) { owner.setModel (ModelStatus::ready, 1.0f, {}); return; }
+
+            const auto part = target.getSiblingFile (juce::String (kModelName) + ".part");
+            part.deleteFile();
+            auto fail = [&] (const char* why) { part.deleteFile(); if (! threadShouldExit()) owner.setModel (ModelStatus::failed, -1.0f, juce::String::fromUTF8 (why)); };
+
+            int status = 0;
+            auto in = juce::URL (kModelUrl).createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
+                                                                   .withConnectionTimeoutMs (20000)
+                                                                   .withNumRedirectsToFollow (10)
+                                                                   .withStatusCode (&status));
+            if (in == nullptr || (status != 0 && status != 200))
+                return fail ("Le modèle des mots n'a pas pu être téléchargé : vérifie ta connexion. Nouvel essai dans une minute.");
+            {
+                juce::FileOutputStream out (part);
+                if (! out.openedOk()) return fail ("Le modèle des mots ne peut pas être enregistré sur ce disque.");
+                constexpr int chunk = 1 << 18;
+                juce::HeapBlock<char> buf (chunk);
+                juce::int64 got = 0;
+                while (! threadShouldExit())
+                {
+                    const int n = in->read (buf.get(), chunk);
+                    if (n <= 0) break;
+                    if (! out.write (buf.get(), (size_t) n)) return fail ("Le disque est plein : le modèle des mots (190 Mo) n'a pas pu être enregistré.");
+                    got += n;
+                    owner.setModel (ModelStatus::downloading, (float) juce::jmin (1.0, (double) got / (double) kModelSize), {});
+                }
+                out.flush();
+            }
+            in.reset();
+            if (threadShouldExit()) { part.deleteFile(); return; }
+            if (part.getSize() != kModelSize || juce::SHA256 (part).toHexString() != kModelSha)
+                return fail ("Le téléchargement du modèle des mots s'est interrompu. Nouvel essai dans une minute.");
+            target.deleteFile();
+            if (! part.moveFileTo (target)) return fail ("Le modèle des mots ne peut pas être enregistré sur ce disque.");
+            owner.setModel (ModelStatus::ready, 1.0f, {});
+        }
+
+        Impl& owner;
+    };
+
+    void setModel (ModelStatus::State st, float p, const juce::String& err)
+    {
+        std::lock_guard<std::mutex> l (mm);
+        mstate.store (st);
+        mprogress.store (p);
+        merror = err;
+        if (st == ModelStatus::failed) failedAt = juce::Time::getMillisecondCounterHiRes();
+    }
+
+    ModelStatus modelStatus() const
+    {
+        std::lock_guard<std::mutex> l (mm);
+        return { (ModelStatus::State) mstate.load(), mprogress.load(), merror };
+    }
+
+    void requestModel()
+    {
+        if (mstate.load() == ModelStatus::ready) return;
+        std::lock_guard<std::mutex> l (fm);
+        if (fetcher != nullptr && fetcher->isThreadRunning()) return;
+        if (mstate.load() == ModelStatus::failed && juce::Time::getMillisecondCounterHiRes() - failedAt < 60000.0) return;   // pas d'acharnement
+        fetcher.reset();
+        fetcher = std::make_unique<Fetcher> (*this);
+        fetcher->startThread (juce::Thread::Priority::low);
+    }
+
+    mutable std::mutex mm;
+    std::mutex fm;
+    std::atomic<int> mstate { ModelStatus::missing };
+    std::atomic<float> mprogress { -1.0f };
+    juce::String merror;
+    double failedAt = 0.0;
+    std::unique_ptr<Fetcher> fetcher;
+
     mutable std::mutex m;
     std::mutex deliver;
     std::condition_variable cv;
@@ -275,4 +374,7 @@ Engine::~Engine() = default;
 void Engine::submit (Job&& j) { impl->submit (std::move (j)); }
 void Engine::forget (const void* owner) { impl->forget (owner); }
 float Engine::progressOf (const void* owner) const { return impl->progressOf (owner); }
+ModelStatus Engine::modelStatus() const { return impl->modelStatus(); }
+bool Engine::modelReady() const noexcept { return impl->mstate.load() == ModelStatus::ready; }
+void Engine::requestModel() { impl->requestModel(); }
 } // namespace onirique::words
