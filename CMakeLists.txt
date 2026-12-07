@@ -75,10 +75,7 @@ target_sources(OniriqueVocalBox PRIVATE
     Source/DSP/tune/PitchDetector.cpp    # TUNER : le moteur d'ONIRIQUE TUNER
     Source/DSP/tune/PitchCorrector.cpp
     Source/DSP/tune/TuneEngine.cpp
-    Source/DSP/tune/Vocoder.cpp
-    Source/WordsPanel.cpp    # MOTS : la page du module
-    Source/Words/WordTrack.cpp    # MOTS : la capture en fond et la liste des mots
-    Source/Words/WordRecognizer.cpp)   # MOTS : la reconnaissance des mots de la prise (whisper.cpp)
+    Source/DSP/tune/Vocoder.cpp)
 
 # logo du site (sigil blanc), intégré au binaire
 juce_add_binary_data(OniriqueAssets SOURCES Resources/logo.png Resources/vocalbox-brain.json)   # le cerveau d’AUTO MIX
@@ -144,42 +141,11 @@ else()
     message(WARNING "Modèle de séparation absent (${ONIRIQUE_DEMUCS_MODEL}) : AUTO MIX prendra la voix au centre du mix")
 endif()
 
-# MOTS : la reconnaissance des mots (whisper.cpp + ggml, MIT), sur l'ordinateur, sans serveur. Bibliothèques statiques, sans
-# OpenMP (pas de DLL en plus), sans GPU. Windows : AVX2 (vérifié avant usage). Mac universel : ggml ne voit pas d'architecture
-# unique et compile son code générique (NEON sur Apple Silicon), avec Accelerate.
-set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-foreach(opt WHISPER_BUILD_TESTS WHISPER_BUILD_EXAMPLES WHISPER_BUILD_SERVER WHISPER_CURL WHISPER_SDL2 WHISPER_FFMPEG
-            GGML_NATIVE GGML_OPENMP GGML_METAL GGML_CUDA GGML_VULKAN GGML_BUILD_TESTS GGML_BUILD_EXAMPLES GGML_CCACHE)
-    set(${opt} OFF CACHE BOOL "" FORCE)
-endforeach()
-set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-FetchContent_Declare(
-    whisper
-    GIT_REPOSITORY https://github.com/ggml-org/whisper.cpp.git
-    GIT_TAG        v1.9.6
-    GIT_SHALLOW    ON)
-FetchContent_MakeAvailable(whisper)
-# Mac : ggml se sert de std::filesystem (macOS 10.15) pour charger des modules externes, ce que cette version statique ne fait
-# jamais. Seules ses bibliothèques visent 10.15 ; le plugin reste à 10.13 et MOTS ne démarre pas avant 10.15 (cannotRunReason).
-if(APPLE)
-    foreach(t ggml ggml-base ggml-cpu ggml-blas whisper)
-        if(TARGET ${t})
-            set_target_properties(${t} PROPERTIES XCODE_ATTRIBUTE_MACOSX_DEPLOYMENT_TARGET "10.15")
-            target_compile_options(${t} PRIVATE -mmacosx-version-min=10.15)
-        endif()
-    endforeach()
-endif()
-
-# le modèle (small multilingue, q5_1, 190 Mo) n'est PAS dans le plugin : il est téléchargé une fois, au premier module MOTS,
-# et rangé pour toutes les versions (WordRecognizer.cpp). Le plugin garde sa taille et chaque mise à jour reste légère.
-
 target_link_libraries(OniriqueVocalBox
     PRIVATE
-        whisper
         onirique_demucs
         juce::juce_audio_utils
         juce::juce_dsp
-        juce::juce_cryptography   # MOTS : l'empreinte SHA-256 du modèle téléchargé
         OniriqueAssets
     PUBLIC
         juce::juce_recommended_config_flags

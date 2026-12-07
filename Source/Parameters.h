@@ -162,8 +162,6 @@ namespace ids
     // PITCHER : la voix rejouée par une banque d'harmoniques (hauteur, formants, harmoniques, écart, FM, alternateur, octave...)
     inline constexpr const char* pchOn = "pchOn", *pchPitch = "pchPitch", *pchFormant = "pchFormant", *pchDetune = "pchDetune",
                                  *pchRobot = "pchRobot", *pchDrive = "pchDrive", *pchSnap = "pchSnap", *pchMix = "pchMix";
-    // MOTS : des effets posés sur des mots de la prise ; INTENSITÉ les dose tous ensemble
-    inline constexpr const char* wordsOn = "wordsOn", *wordsIntensity = "wordsIntensity";
     // les macros (après AUTO MIX : 4 gros potards qui pilotent la chaîne, -100 .. +100), le rôle de la voix et sa place
     inline constexpr const char* macroPresence = "macroPresence", *macroWarmth = "macroWarmth", *macroHold = "macroHold",
                                  *macroSpace = "macroSpace", *voiceRole = "voiceRole", *outPan = "outPan";
@@ -796,11 +794,6 @@ inline void addParams (std::vector<std::unique_ptr<juce::RangedAudioParameter>>&
         p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::pchMix, 1 }, "Pitcher Mix", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f,
                                                    Attr().withLabel ("%").withStringFromValueFunction (pctText)));
     }
-
-    // ---- MOTS
-    p.push_back (mkParam<AudioParameterBool> (k, ParameterID { ids::wordsOn, 1 }, "Words On", false));
-    p.push_back (mkParam<AudioParameterFloat> (k, ParameterID { ids::wordsIntensity, 1 }, "Words Intensity",
-        NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f, Attr().withLabel ("%").withStringFromValueFunction (pctText)));
 
     // ---- 1176 : la version de l'appareil, ajoutée à la fin (BLACK par défaut : les projets d'avant gardent leur son)
     p.push_back (mkParam<AudioParameterChoice> (k, ParameterID { ids::fetRev, 1 }, "F76 Revision", StringArray { "BLACK", "BLUE" }, 0));

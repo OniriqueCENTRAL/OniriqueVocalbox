@@ -25,12 +25,6 @@ OniriqueVocalBoxAudioProcessor::OniriqueVocalBoxAudioProcessor()
     apvts.state.setProperty ("preset", "Init", nullptr);   // l'état de départ : les valeurs par défaut
     vocalbox::importOldUserPresets (presets);
     checkOptobox();
-    // MOTS : les mots avec effet partent au module (un seul exemplaire)
-    words = std::make_unique<onirique::words::Track> (wordCapture);
-    words->onMarks = [this] (std::vector<onirique::words::Mark>&& m)
-    {
-        if (auto* w = dynamic_cast<onirique::chainmods::WordsM*> (chain.module (modules::words, 0))) w->fx.post (std::move (m));
-    };
     startTimerHz (10);
 }
 
@@ -103,7 +97,7 @@ int OniriqueVocalBoxAudioProcessor::addModule (int type)
     auto c = getChain();
     const auto used = (size_t) std::count_if (c.begin(), c.end(), [] (int x) { return x != 0; });
     if (used >= c.size()) return 0;
-    for (int k = 0; k < modules::maxInstances (type); ++k)
+    for (int k = 0; k < kInstances; ++k)
     {
         const int code = modules::code (type, k);
         if (std::find (c.begin(), c.end(), code) != c.end()) continue;
@@ -415,13 +409,6 @@ void OniriqueVocalBoxAudioProcessor::checkOptobox()
 void OniriqueVocalBoxAudioProcessor::timerCallback()
 {
     if (++optoboxTicks >= 20) { optoboxTicks = 0; checkOptobox(); }
-    // MOTS : la prise entendue est rangée, le passage suivant part à la reconnaissance (en fond, un seul à la fois)
-    words->playhead.store (playSeconds.load());
-    // le moteur ne travaille que pour les VOCALBOX qui ont le module MOTS : les autres gardent la voix (peu de mémoire,
-    // presque rien en calcul) et la reconnaissent dès qu'on y ajoute MOTS, sans relancer la lecture
-    const auto chainNow = getChain();
-    const bool hasWords = std::find (chainNow.begin(), chainNow.end(), modules::code (modules::words, 0)) != chainNow.end();
-    words->tick (hostPlaying.load(), hasWords);
     habitTick (false);
     // l'apprentissage : sans note au bout de 10 minutes, le mix part avec ses seules retouches
     if (learnPending() && juce::Time::getMillisecondCounterHiRes() * 0.001 - learnAt > 600.0) learnSend (0);
@@ -444,8 +431,6 @@ void OniriqueVocalBoxAudioProcessor::prepareToPlay (double sr, int)
     // Toute l'allocation se fait ici ; processBlock n'alloue rien.
     currentRate = sr;
     configureChain (sr);
-    wordCapture.prepare (sr);
-    words->pushMarks();
     capturing.store (false);
     capLen = juce::jmax (1, (int) (sr * 10.0));
     capBuf.assign ((size_t) capLen, 0.0f);
@@ -466,27 +451,13 @@ void OniriqueVocalBoxAudioProcessor::processBlock (juce::AudioBuffer<float>& buf
         return;
 
     // tempo de l'hôte (DELAY calé sur le tempo) ; sans transport, on garde le dernier connu
-    bool playing = false;
-    int64_t timeline = 0;
     if (auto* ph = getPlayHead())
         if (const auto pos = ph->getPosition())
-        {
             if (const auto bpm = pos->getBpm(); bpm.hasValue() && *bpm > 1.0)
                 hostBpm.store (*bpm, std::memory_order_relaxed);
-            // MOTS : où en est la ligne de temps
-            if (const auto t = pos->getTimeInSamples(); t.hasValue())
-            {
-                timeline = *t;
-                playing = pos->getIsPlaying() || isNonRealtime();
-            }
-        }
-    hostPlaying.store (playing, std::memory_order_relaxed);
-    if (currentRate > 0.0) playSeconds.store ((double) timeline / currentRate, std::memory_order_relaxed);
-    chain.setClock (playing, timeline);
 
     float* ch[2] { buffer.getWritePointer (0), numCh > 1 ? buffer.getWritePointer (1) : nullptr };
     inputTap.push (ch[0], ch[1], total);    // analyseur : signal d'entrée
-    wordCapture.push (ch[0], ch[1], total, timeline, playing);   // MOTS : la voix gardée en fond
     if (capturing.load (std::memory_order_acquire))
     {
         // AUTO MIX : la prise en mono, sans les blocs silencieux (transport arrêté, blancs)
@@ -520,7 +491,6 @@ void OniriqueVocalBoxAudioProcessor::getStateInformation (juce::MemoryBlock& des
 {
     auto state = apvts.copyState();
     presets.writeState (state);   // le côté A/B écouté, et l'autre
-    words->save (state);          // MOTS : les mots, leurs effets, ce qui a été reconnu
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, dest);
 }
@@ -580,7 +550,6 @@ void OniriqueVocalBoxAudioProcessor::setStateInformation (const void* data, int 
                 state.setProperty ("preset", state["presetName"], nullptr);
             presets.readState (state);
             apvts.replaceState (state);
-            words->load (state);
             if (currentRate > 0.0) setLatencySamples (chain.latencyFor (getChain()));
             habitStarted = true;             // la chaîne du projet rouvert : pas une construction de cette séance
             habitStartChain = getChain();

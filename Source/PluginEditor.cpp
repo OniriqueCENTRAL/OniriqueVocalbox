@@ -70,7 +70,6 @@ const char* iconPath (int type)
         "M3 9c3 0 4-2 7-2s4 2 7 2h4M3 15c3 0 4-2 7-2s3 1 5 1",                                                // de-breath (le souffle)
         "M3 19a9 9 0 0 1 18 0M8 19a4 4 0 0 1 8 0M4 4l16 16",                                                  // de-reverb (la réverbe barrée)
         "M2 16c2.5-5 5-5 7.5 0s5 5 7.5 0M19 3v9M16 6l3-3 3 3",                                                // pitcher (la voix et la flèche qui la monte)
-        "M4 5h16v10H10l-4 4v-4H4zM8 9h3M13 9h3M8 12h5",                                                       // mots (une bulle de paroles, ses mots)
     };
     return p[juce::jlimit (0, (int) modules::numTypes - 1, type)];
 }
@@ -560,7 +559,7 @@ int ModulePicker::freeCount (int type) const
 {
     int used = 0;
     for (int x : processor.getChain()) if (modules::typeOf (x) == type) ++used;
-    return modules::maxInstances (type) - used;
+    return kInstances - used;
 }
 
 namespace
@@ -974,9 +973,6 @@ VocalBoxView::VocalBoxView (OniriqueVocalBoxAudioProcessor& p)
     const auto chain = p.getChain();
     select (processor.apvts.state.getProperty ("selectedModule", chain[0]));
    #if ONIRIQUE_UI_TEST
-    // ONIRIQUE_UI_WORDS=<fichier.xml> : les mots d'une prise (un état sauvé par le banc MOTS), avant d'ouvrir la page MOTS
-    if (const auto w = juce::SystemStats::getEnvironmentVariable ("ONIRIQUE_UI_WORDS", {}); w.isNotEmpty())
-        if (auto x = juce::parseXML (juce::File (w))) processor.wordTrack().load (juce::ValueTree::fromXml (*x));
     // essais locaux : ONIRIQUE_UI_MODULE=<code> ouvre ce module, ONIRIQUE_UI_PICKER=1 ouvre le +
     // ONIRIQUE_UI_SET="deessAmt=60,deessT=0" : des réglages du premier exemplaire de chaque module, posés à l'ouverture
     for (const auto& kv : juce::StringArray::fromTokens (juce::SystemStats::getEnvironmentVariable ("ONIRIQUE_UI_SET", {}), ",", {}))
