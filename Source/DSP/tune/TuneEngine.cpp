@@ -1234,7 +1234,16 @@ void TuneEngine::launchGrains() noexcept
         if (voiced)
         {
             local = resolveLocal (control, tin, lastCentre + pinned);
-            tout = limit (outputPeriod (control, tin, pinned, local.period), std::max (12.0, 0.25 * local.period), 4.0 * local.period);
+            // Voix qui craque ou passe d'un cycle à son double : pendant quelques ms, les repères (mesure brute) et la
+            // courbe lissée ne sont pas à la même octave. Le grain serait alors lu deux fois trop vite (ou trop lentement)
+            // pour tomber sur la note : un grain de voix aiguë, ou un grognement, selon où tombent les mesures. On lit le
+            // cycle des repères comme deux cycles (ou un demi) à l'octave de la courbe : vitesse normale, même note.
+            const double split = std::log2 (local.period / tin);
+            const bool longer = std::abs (split - 1.0) < 0.25, shorter = std::abs (split + 1.0) < 0.25;
+            if (shorter)
+                local.period *= 2.0;
+            tout = limit (longer ? local.period * pinned / tin : outputPeriod (control, tin, pinned, local.period),
+                          std::max (12.0, 0.25 * local.period), 4.0 * local.period);
         }
 
         // Formants préservés : chaque grain couvre deux périodes de la voix
