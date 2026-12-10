@@ -2440,13 +2440,17 @@ void testVocoder (double fs)
     }
 }
 
-// Gamme mineure des fichiers traités (--minor=Bb), do mineur par défaut.
+// Gamme des fichiers traités (--minor=Bb, --major=E), do mineur par défaut.
 std::uint16_t fileScale = pitchClassMask (scales[2].mask, 0);
+// Registre des fichiers traités (--voice=2 pour BARITONE), ALTO / TENOR par défaut.
+int fileVoice = 1;
 
 // On garde les 45 secondes les plus chantées : inutile de traiter du silence.
 void keepMostSung (Audio& audio)
 {
     const int second = audio.sampleRate;
+    if (audio.length() <= 45 * second)
+        return;                     // une prise courte est gardée entière (sinon la dernière seconde entamée sautait)
     const int seconds = audio.length() / second;
     std::vector<int> active ((size_t) seconds + 1, 0);
     for (int sec = 0; sec < seconds; ++sec)
@@ -2676,6 +2680,7 @@ void processFile (const std::string& path, const std::string& outDir)
         p.vocoderVoicing = v.voicing;
         p.noteMask = cMinor;
         p.harmonyMask = cMinor;
+        p.inputType = fileVoice;
         p.bypass = &v == &variants[0];      // le premier passage sert de référence
         engine.setParams (p);
         engine.prepare (audio.sampleRate);
@@ -2843,14 +2848,17 @@ int main (int argc, char** argv)
         for (int i = 2; i < argc; ++i)
         {
             const std::string arg = argv[i];
-            if (arg.rfind ("--minor=", 0) == 0)
+            if (arg.rfind ("--voice=", 0) == 0)
+                fileVoice = std::atoi (arg.c_str() + 8);
+            else if (arg.rfind ("--minor=", 0) == 0 || arg.rfind ("--major=", 0) == 0)
             {
                 const std::string name = arg.substr (8);
+                const int scale = arg.rfind ("--major=", 0) == 0 ? 1 : 2;   // 1 : gamme majeure, 2 : mineure
                 static const char* names[] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
                 static const char* sharps[] = { "C", "Db", "D", "D#", "E", "F", "Gb", "G", "G#", "A", "A#", "B" };
                 for (int k = 0; k < 12; ++k)
                     if (name == names[k] || name == sharps[k])
-                        fileScale = pitchClassMask (scales[2].mask, k);
+                        fileScale = pitchClassMask (scales[scale].mask, k);
             }
             else if (std::string (argv[1]) == "diagnostic")
             {

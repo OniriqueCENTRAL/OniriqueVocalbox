@@ -117,6 +117,17 @@ private:
     double sinceSwitch = 1.0e9;  // ... et depuis quand
     double phraseTime = 0.0;     // depuis le début de la phrase
     double closerTime = 0.0;     // depuis quand la voix est plus près d'une autre note que celle jouée
+    double voiceNearerTime = 0.0; // depuis quand la voix elle-même est nettement plus près d'une autre note...
+    int voiceNearerNote = -1000;  // ... laquelle
+    double attackRate = 0.0;      // vitesse de la voix à l'attaque (demi-tons par seconde)
+    double attackLast = 0.0;
+    double scoop = 0.0;           // 1 : l'attaque glisse encore vers sa note, elle passe telle quelle
+    std::array<double, 64> trendRing {};   // la voix (judgedSnap) des dernières trames : où va-t-elle ?
+    int trendCount = 0;
+    double trend = 0.0;           // chemin fait par la voix en trendWindow
+    bool trendCounts = false;
+    double pastTime = 0.0;        // depuis quand la voix est passée de l'autre côté du milieu, sans revenir
+    int pastNote = -1000;
     double held = 0.0;           // depuis quand la note visée n'a pas changé
     double murky = 0.0;          // 0 = voix nette, 1 = mesure trouble (consonne voisée, souffle) : la note jouée tient
     std::array<double, 5> lastWanted {};  // dernières mesures de la voix, telles quelles

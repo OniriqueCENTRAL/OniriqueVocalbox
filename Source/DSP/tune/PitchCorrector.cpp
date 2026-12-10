@@ -43,9 +43,36 @@ namespace
     constexpr double steadyAfter = 0.04;                 // s : pas avant que la note soit posée (une attaque se corrige vite)
     constexpr double nearerFor = 0.12;                   // s : une voix restée tout ce temps plus près d'une autre note y va
     constexpr double steadySpeedFrom = 6.0, steadySpeedTo = 20.0;   // demi-tons par seconde : immobile -> en mouvement
+    // Sauf si la voix va franchement vers l'autre note depuis un moment (plus loin que son vibrato) : elle monte ou descend
+    // lentement, elle n'hésite pas. Elle y va dès le milieu passé, comme chez Auto-Tune (NOVI « BRUTE », 9 décembre : la
+    // sortie restait sur fa alors que la voix montait de fa# vers sol). Une voix qui tremble sur place ne va nulle part.
+    constexpr double trendWindow = 0.1;                  // s
+    constexpr double trendLeast = 0.02;                  // s : au moins ce temps de voix pour le dire
+    // Et une voix qui glisse doucement d'une note à l'autre, restée de l'autre côté du milieu un court instant sans revenir,
+    // y va aussi (NOVI en si bémol mineur, 10 décembre : de mi+20 à mi-20, la sortie restait sur fa ; Auto-Tune passe sur
+    // mi bémol ~25 ms après le milieu). Une voix qui tremble autour du milieu, un vibrato, ne restent pas d'un côté.
+    constexpr double pastBy = 0.05;                      // demi-ton au-delà du milieu
+    constexpr double pastFor = 0.03;                     // s, sans revenir
+    constexpr double pastTrend = 0.25;                   // demi-ton parcouru dans ce sens (+ la moitié de l'ampleur du vibrato)
+    constexpr double pastCentre = 0.15;                  // le centre de la note à moins de ça (fois l'écart des notes) du milieu
+    constexpr double trendFrom = 0.3;                    // demi-ton parcouru vers l'autre note (+ deux fois l'ampleur du vibrato)
     // Et juste après une bascule, revenir à la note qu'on vient de quitter demande la marge d'une voix posée : jamais
     // d'aller-retour en quelques ms.
     constexpr double returnHold = 0.08;                  // s
+    // Mais la voix elle-même (et pas la moyenne de la note, en retard de quelques dizaines de ms) nettement plus près
+    // d'une autre note, un court instant : on y va. Sinon la sortie restait sur l'ancienne note pendant que la voix
+    // glissait doucement vers la suivante, une fausse note de 20 à 40 ms qu'Auto-Tune n'a pas (« NOVI », 9 décembre).
+    constexpr double clearlyNearer = 0.25;               // demi-ton de plus que la marge du réglage (et l'ampleur du vibrato)...
+    constexpr double clearlyNearerOverGap = 0.25;        // ... ou un quart de l'écart des deux notes (un demi-ton à un ton)
+    constexpr double clearlyNearerFor = 0.012;           // s
+    // Et une attaque se pose : les 50 premières ms d'une phrase, la note suit la voix elle-même, avec la marge du réglage
+    // (sur « NOVI », une attaque sur un la qui descend vers le la bémol restait 40 ms sur si bémol).
+    constexpr double attackFor = 0.05;                   // s
+    constexpr double attackMargin = 0.2;                 // demi-ton : mais pas au milieu de deux notes, où elle hésite encore
+    // Une attaque qui arrive en glissant vers sa note (par en dessous, par au-dessus) passe telle quelle tant qu'elle glisse,
+    // comme chez Auto-Tune à 0 ms : plus de note de départ retenue puis lâchée (le « O » de « ops », NOVI, 9 décembre).
+    constexpr double scoopFrom = 6.0, scoopTo = 15.0;    // demi-tons par seconde
+    constexpr double scoopHz = 40.0;                     // lissage de cette vitesse
     // Mesure trouble (une consonne voisée comme le « z », une attaque soufflée) : la hauteur lue y danse d'un demi-ton
     // ou plus d'une trame à l'autre, et la sortie descendait en escalier note après note (le « z » de « hypnotisé »,
     // 6 décembre). La note jouée tient alors, sauf si la voix part franchement ailleurs ; dès que le son redevient net,
@@ -65,6 +92,10 @@ namespace
     constexpr double trustMurky = 0.35;                  // la netteté est revenue (trouble lissé sous ça)
     constexpr double trustRange = 0.6;                   // demi-ton : une hauteur qui ne sort plus de cette plage...
     constexpr double trustFor = 0.05;                    // s : ... pendant ça est bien la voix
+    // À Retune 0, une voix dont la hauteur reste trouble (fry, murmure, souffle grave) passe telle quelle : la corriger sur une
+    // hauteur lue qui saute la rend floue et dédoublée. Auto-Tune n'y touche pas non plus (le « m » de « mais », NOVI
+    // « NOUVEAU 2 », 9 décembre). La correction revient dès que la voix est nette.
+    constexpr double murkyPassFrom = 0.6, murkyPassTo = 0.85;   // trouble lissé : corrigée -> telle quelle
     // Gigue : sur une voix soufflée, la mesure saute d'un demi-ton d'une trame à l'autre sans que la voix bouge. La
     // décision regarde alors la médiane des dernières mesures (une voix nette, même rapide, n'est jamais retardée).
     constexpr double roughHz = 40.0;
@@ -183,7 +214,9 @@ void PitchCorrector::reset() noexcept
     held = 0.0;
     leftNote = -1000;
     sinceSwitch = 1.0e9;
-    phraseTime = closerTime = 0.0;
+    phraseTime = closerTime = voiceNearerTime = 0.0;
+    attackRate = attackLast = scoop = trend = pastTime = 0.0;
+    trendCount = 0;
     quick = fast = 0.0;
     recentIndex = recentCount = 0;
     resetCentre (0.0);
@@ -285,7 +318,8 @@ double PitchCorrector::snapMargin (double base, double judged, int current, doub
     // au début d'une phrase ou d'une note la voix se pose : marge du réglage (une attaque se corrige vite)
     const bool posed = recentCount == (int) recent.size() && std::min (phraseTime, sinceSwitch) >= steadyAfter;
     const double still = posed ? 1.0 - smoothStep (steadySpeedFrom, steadySpeedTo, std::abs (velocity)) : 0.0;
-    double margin = base + still * (steady - base);
+    const bool heading = trendCounts && (double) (candidate - current) * trend > 0.0 && std::abs (trend) > trendFrom + 2.0 * std::min (swing, 0.5);
+    double margin = heading ? base : base + still * (steady - base);
     if (sinceSwitch < returnHold && candidate == leftNote)
         margin = std::max (margin, steady);
     // mesure trouble : la note jouée tient (sauf départ franc de la voix), mais jamais loin de la voix
@@ -308,6 +342,8 @@ void PitchCorrector::shiftOctaves (double semitones) noexcept
     const int notes = (int) std::lround (semitones);
     quick += semitones;
     fast += semitones;
+    attackLast += semitones;
+    for (auto& v : trendRing) v += semitones;
     for (auto& r : recent) r += semitones;
     for (auto& w : lastWanted) w += semitones;
     for (auto& c : centreRing) c += semitones;
@@ -417,7 +453,8 @@ PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz,
                 return { false, lastIn, lastOut, 0.0f, lastNote };
 
             distrust = false;
-            quick = fast = wanted;
+            quick = fast = attackLast = wanted;
+            trendCount = 0;
             resetCentre (wanted);
             recentIndex = recentCount = 0;
             wantedCount = 0;
@@ -437,7 +474,7 @@ PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz,
         quick = fast = wanted;
         leftNote = -1000;
         sinceSwitch = 1.0e9;
-        phraseTime = closerTime = 0.0;
+        phraseTime = closerTime = voiceNearerTime = 0.0;
         recentIndex = recentCount = 0;
         resetCentre (wanted);
         shiftA = shift = 0.0;
@@ -450,6 +487,9 @@ PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz,
         bandTime = 0.0;
         anchor = wanted;
         murky = 0.0;
+        attackRate = scoop = trend = pastTime = 0.0;
+        trendCount = 0;
+        attackLast = wanted;
         wantedCount = 0;
     distrust = false;
         rough = 0.0;
@@ -466,6 +506,7 @@ PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz,
     // La décision de note de SNAP et de HARD TUNE regarde une mesure moins lissée (le lissage retarde d'autant la
     // bascule) : 25 Hz -> 100 Hz en SNAP, 60 Hz au moins en HARD TUNE, et plus aucun lissage à -3 ; avancée vers la
     // mesure d'avance en dessous de 0. Le suivi des notes (centre, vibrato, glissés) garde `quick`.
+    trendCounts = ! p.hard && extreme <= 0.0;     // à Retune 0 seulement (voir trendWindow)
     const double fastHz = std::max (p.hard ? hardQuickHz : 0.0, quickHz + (snapQuickHz - quickHz) * snap);
     const double fastBefore = fast;
     fast += followHz (dt, fastHz) * (wanted - fast);
@@ -474,6 +515,15 @@ PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz,
     // saut elle peut encore traîner derrière la mesure affinée, et l'anticipation retarderait alors la bascule.
     const bool aheadLeads = ahead > 0.0 && std::abs (ahead - fast) < 7.0 && (ahead - fast) * (fast - fastBefore) > 0.0;
     const double judgedSnap = steadiedJudge (aheadLeads ? fast + extreme * (ahead - fast) : fast, wanted, dt);
+    attackRate += followHz (dt, scoopHz) * ((judgedSnap - attackLast) / dt - attackRate);
+    attackLast = judgedSnap;
+    {
+        const int back = std::clamp ((int) std::lround (trendWindow / dt), 1, (int) trendRing.size() - 1);
+        const int least = std::max (1, (int) std::lround (trendLeast / dt));   // au début d'une phrase : depuis son début
+        trend = trendCount >= least ? judgedSnap - trendRing[(size_t) ((trendCount - std::min (back, trendCount)) % (int) trendRing.size())] : 0.0;
+        trendRing[(size_t) (trendCount % (int) trendRing.size())] = judgedSnap;
+        ++trendCount;
+    }
 
     const double vibrato = createdVibrato (dt, p.created);
 
@@ -617,11 +667,42 @@ PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz,
         // ... ou dès que la voix est nettement plus loin du centre que son vibrato (un saut, sans attendre qu'il soit
         // reconnu comme un glissé).
         const bool leapt = std::abs (fast - centre) > std::max (0.5, 1.25 * vibratoSwing + 0.15);
-        const bool direct = gliding || leapt || extreme > 0.0;
+        const bool clear = murky < trustMurky;     // une consonne voisée ou un souffle gardent leur marge
+        const bool attack = phraseTime < attackFor && clear;
+        scoop = attack && extreme <= 0.0 ? smoothStep (scoopFrom, scoopTo, std::abs (attackRate)) : 0.0;
+        const bool direct = gliding || leapt || extreme > 0.0 || attack;
         const double margin = snapHysteresis + (extremeHysteresis - snapHysteresis) * extreme
                             + (gliding && ! leapt ? (1.0 - extreme) * std::min (vibratoSwing, 0.5) : 0.0);
         const double judged = direct ? judgedSnap : centre;
-        const int picked = pickSnapNote (snapTarget, judged, direct ? ahead : 0.0, snapMargin (margin, judged, snapTarget, dt, p.noteMask), p.noteMask);
+        const double kept = snapMargin (margin, judged, snapTarget, dt, p.noteMask);
+        int picked = pickSnapNote (snapTarget, judged, direct ? ahead : 0.0, attack ? (scoop > 0.5 ? 0.0 : margin + attackMargin) : kept, p.noteMask);
+
+        // la voix elle-même nettement plus près d'une autre note depuis un instant (voir clearlyNearer)
+        const int voiceNote = nearestNote (judgedSnap, p.noteMask);
+        const bool nearer = clear && voiceNote != snapTarget
+                            && std::abs (judgedSnap - (double) voiceNote) + margin + std::max (clearlyNearer, clearlyNearerOverGap * std::abs (voiceNote - snapTarget)) + vibratoSwing
+                               < std::abs (judgedSnap - (double) snapTarget);
+        voiceNearerTime = nearer ? (voiceNote == voiceNearerNote ? voiceNearerTime + dt : dt) : 0.0;
+        voiceNearerNote = voiceNote;
+        // ... ou la voix elle-même passée de l'autre côté du milieu, et qui y va franchement (voir trendWindow)
+        const bool heading = trendCounts && clear && ! direct && voiceNote != snapTarget
+                             && (voiceNote > snapTarget ? trend : -trend) > trendFrom + 2.0 * std::min (swing, 0.5)
+                             && std::abs (judgedSnap - (double) voiceNote) + margin < std::abs (judgedSnap - (double) snapTarget);
+        const bool beyond = trendCounts && clear && voiceNote != snapTarget
+                            && std::abs (judgedSnap - (double) voiceNote) + 2.0 * pastBy < std::abs (judgedSnap - (double) snapTarget);
+        pastTime = beyond && voiceNote == pastNote ? pastTime + dt : (beyond ? dt : 0.0);
+        pastNote = voiceNote;
+        // (le centre de la note, vibrato ôté, a presque rejoint le milieu lui aussi : un vibrato qui déborde n'y va pas)
+        const double gapNotes = std::abs ((double) (voiceNote - snapTarget));
+        const bool settledPast = pastTime >= pastFor && (voiceNote > snapTarget ? trend : -trend) > pastTrend + 0.5 * std::min (swing, 0.5)
+                                 && std::abs (centre - (double) voiceNote) < std::abs (centre - (double) snapTarget) + pastCentre * gapNotes;
+        if (picked == snapTarget && (voiceNearerTime >= clearlyNearerFor || heading || settledPast))
+            picked = voiceNote;
+        // et jamais de bascule décidée sur la moyenne de la note (en retard) vers une note dont la voix elle-même est plus loin
+        // que de celle jouée : sur le « han » de NOVI, la sortie repassait sur ré alors que la voix tenait son mi bémol
+        else if (picked != snapTarget && ! direct && std::abs (judgedSnap - (double) picked) > std::abs (judgedSnap - (double) snapTarget))
+            picked = snapTarget;
+
         if (picked != snapTarget)
             noteSwitched (snapTarget);
         snapTarget = picked;
@@ -629,6 +710,7 @@ PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz,
     else
     {
         snapTarget = target;
+        scoop = 0.0;
     }
 
     const double toNote = (double) target - voice;
@@ -670,6 +752,8 @@ PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz,
     }
 
     aim += snap * (snapAim - aim);
+    const double unsure = snap * (1.0 - extreme) * smoothStep (murkyPassFrom, murkyPassTo, murky);
+    aim *= (1.0 - snap * scoop) * (1.0 - unsure);       // attaque qui glisse encore vers sa note, ou hauteur trouble : la voix passe telle quelle (voir scoopFrom, murkyPassFrom)
 
     // Retune Speed : temps pour atteindre la note (90 % du chemin), par deux
     // pôles en cascade. Humanize l'allonge sur la partie tenue des notes longues.
@@ -689,7 +773,7 @@ PitchCorrector::Output PitchCorrector::process (bool voiced, double frequencyHz,
     // Pendant un glissé, et le temps de la reprise, la voix garde les siennes.
     const double resumedNatural = gliding || ignored ? 0.0 : smoothStep (0.0, resumeSeconds, resumeTime);
     const double resumed = ignored ? 0.0 : snap + (1.0 - snap) * resumedNatural;
-    const float pin = (float) (resumed * (1.0 - smoothStep (0.5, 4.0, retuneMs)) * smoothStep (0.9, 0.999, flexWeight (snap >= 0.5 ? toSnap : toNote, p.flex)));
+    const float pin = (float) ((1.0 - snap * scoop) * (1.0 - unsure) * resumed * (1.0 - smoothStep (0.5, 4.0, retuneMs)) * smoothStep (0.9, 0.999, flexWeight (snap >= 0.5 ? toSnap : toNote, p.flex)));
     shownNote = snap >= 0.5 ? snapTarget : target;
     return finish (pitch, voice + shift + vibrato, pin);
 }
