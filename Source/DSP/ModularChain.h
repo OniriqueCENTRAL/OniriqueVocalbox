@@ -7,8 +7,6 @@
 #include "SpectrumTap.h"
 #include "PreampN73.h"     // PREAMP : l'étage préampli du N73
 #include "cl1b/Opto.h"      // CL1B : la cellule optique et la lampe de l'OptoBox
-#include "tune/TuneEngine.h"   // TUNER : le moteur d'ONIRIQUE TUNER
-#include "tune/Scales.h"
 #include "DeClick.h"
 #include "DeBreath.h"
 #include "DeReverb.h"
@@ -681,167 +679,17 @@ private:
     std::atomic<float> *thr = nullptr, *ratio = nullptr, *atk = nullptr, *rel = nullptr, *gain = nullptr, *mix = nullptr;
 };
 
-//------------------------------------------------------------------------------ TUNER
-/*  TUNER : le moteur d'ONIRIQUE TUNER (détection de hauteur, correction façon Auto-Tune, PSOLA), toujours en HQ : la voix
-    est retardée et la hauteur lissée avec de l'avance, le plus transparent. La latence suit le registre : la chaîne se reconstruit (10 ms de fondu) et le DAW est prévenu. */
-class Tuner final : public ChainModule
+//------------------------------------------------------------------------------ TUNER, PITCHER (retirés)
+// une place vide : ces codes ne sont plus valides (modules::removed), la voix ne passe jamais par ici
+class Removed final : public ChainModule
 {
 public:
-    Tuner (juce::AudioProcessorValueTreeState& s, int k) : ChainModule (s, modules::tuner, k)
-    {
-        key = raw (ids::tuneKey); scale = raw (ids::tuneScale); retune = raw (ids::tuneRetune); hum = raw (ids::tuneHumanize);
-        flex = raw (ids::tuneFlex); vib = raw (ids::tuneVibrato); voice = raw (ids::tuneVoice); mix = raw (ids::tuneMix);
-        variableLatency = true;
-    }
-    // la latence que donnent les réglages (le moteur la prend à son prochain passage, en fondu)
-    int getLatencySamples() const noexcept override { return tune::TuneEngine::latencyFor (fs, true, juce::jlimit (0, 2, i (voice))); }
-    int getMaxLatencySamples() const noexcept override { return tune::TuneEngine::latencyFor (fs, true, 2); }
-    bool popFrame (tune::DisplayFrame& f) noexcept { return engine.popDisplayFrame (f); }
+    Removed (juce::AudioProcessorValueTreeState& s, int type, int k) : ChainModule (s, type, k) {}
 
 private:
-    tune::EngineParams params() const noexcept
-    {
-        tune::EngineParams p;
-        p.hq = true;   // toujours HQ : le plus transparent (la latence est compensée par le DAW)
-        p.inputType = juce::jlimit (0, 2, i (voice));
-        const int sc = juce::jlimit (0, tune::numScales - 1, i (scale));
-        p.noteMask = tune::pitchClassMask (tune::scales[sc].mask, juce::jlimit (0, 11, i (key)));
-        p.retuneMs = f (retune);
-        p.hardTune = false;   // pas de HARD TUNE dans VOCALBOX : l'effet robot, c'est RETUNE à 0 et en dessous
-        p.humanize = f (hum) * 0.01f;
-        p.flex = f (flex) * 0.01f;
-        p.vibrato = f (vib) * 0.01f;
-        p.formant = false;
-        p.mix = f (mix) * 0.01f;
-        return p;
-    }
-    void prepareEngine (double rate, int, int) override { fs = rate; engine.setParams (params()); engine.prepare (rate); }
-    void updateEngine (bool, bool) noexcept override { engine.setParams (params()); }
-    void processEngine (float* const* ch, int numCh, int n) noexcept override
-    {
-        // une voix mono sur une piste stéréo : un seul canal accordé, recopié (moitié moins de calcul). Mono aussi quand les
-        // deux canaux ne diffèrent que d'un souffle (sous -80 dB, une prise « presque mono ») ; si la stéréo revient pour de
-        // bon, le canal droit reprend l'histoire du gauche. Avant, le moteur repartait à zéro à chaque retour de la stéréo et
-        // la voix se taisait le temps de sa latence (50 ms) : sur une prise presque mono, des trous en pleine phrase.
-        bool same = numCh == 2;
-        for (int i = 0; i < n && same; ++i) same = std::abs (ch[0][i] - ch[1][i]) <= 1.0e-4f;
-        if (! same && monoRun) engine.followFirstChannel();
-        monoRun = same;
-        engine.process (ch, same ? 1 : numCh, n);
-        if (same) std::copy (ch[0], ch[0] + n, ch[1]);
-    }
-    void resetEngine() noexcept override { engine.reset(); }
-    bool monoRun = false;
-    tune::TuneEngine engine;
-    std::atomic<float> *key = nullptr, *scale = nullptr, *retune = nullptr, *hum = nullptr, *flex = nullptr, *vib = nullptr,
-                       *voice = nullptr, *mix = nullptr;
-};
-
-//------------------------------------------------------------------------------ PITCHER (le moteur du TUNER, sans correction)
-/*  PITCHER : ta vraie voix décalée, comme une pédale de pitch posée sur la voix. Le moteur du TUNER (PSOLA, HQ) sans
-    correction : la voix garde sa justesse et ses inflexions, seulement plus haut ou plus bas. FORMANT déplace le timbre
-    (gorge plus courte ou plus longue) sans toucher à la hauteur. SNAP accroche au demi-ton, ROBOT fige chaque phrase sur
-    sa première note. DRIVE sature la voix décalée seule ; MIX la remet sur la voix d'origine (alignée). Latence fixe. */
-class PitcherM final : public ChainModule
-{
-public:
-    PitcherM (juce::AudioProcessorValueTreeState& s, int k) : ChainModule (s, modules::pitcher, k)
-    {
-        pitch = raw (ids::pchPitch); formant = raw (ids::pchFormant); fine = raw (ids::pchDetune); drive = raw (ids::pchDrive);
-        robot = raw (ids::pchRobot); snap = raw (ids::pchSnap); mix = raw (ids::pchMix);
-    }
-    int getLatencySamples() const noexcept override { return tune::TuneEngine::latencyFor (fs, true, 1); }
-    bool popFrame (tune::DisplayFrame& fr) noexcept { return engine.popDisplayFrame (fr); }
-
-private:
-    tune::EngineParams params() const noexcept
-    {
-        tune::EngineParams p;
-        p.hq = true;
-        p.inputType = 1;
-        p.transpose = f (pitch) + f (fine) * 0.01f;
-        // FORMANT en demi-tons : + = gorge plus courte (plus clair), - = plus longue (plus sombre)
-        p.formant = true;
-        p.throat = std::pow (2.0f, -f (formant) / 12.0f);
-        if (b (snap) && ! b (robot))
-        {
-            p.correct = true; p.hardTune = true; p.noteMask = 0x0fff; p.retuneMs = 0.0f;   // au demi-ton, sauts francs
-        }
-        else
-        {
-            p.correct = false; p.monotone = b (robot);
-        }
-        p.mix = 1.0f;   // le mélange se fait ici, après le DRIVE
-        return p;
-    }
-    void prepareEngine (double rate, int, int maxBlock) override
-    {
-        fs = rate;
-        engine.setParams (params());
-        engine.prepare (rate);
-        lat = getLatencySamples();
-        for (auto& d : dry) { d.assign ((size_t) (lat + 1), 0.0f); }
-        wpos = 0;
-        tmp.setSize (2, std::max (1, maxBlock));
-        lastMix = f (mix) * 0.01f; lastDrive = f (drive) * 0.01f;
-    }
-    void updateEngine (bool, bool) noexcept override { engine.setParams (params()); }
-    void processEngine (float* const* ch, int numCh, int n) noexcept override
-    {
-        numCh = std::min (numCh, 2);
-        if (n > tmp.getNumSamples()) return;   // ne doit pas arriver (bloc plus grand que prévu)
-        // la voix d'origine, retardée de la latence du moteur, pour le MIX
-        for (int c = 0; c < numCh; ++c) tmp.copyFrom (c, 0, ch[c], n);
-        bool same = numCh == 2;
-        // comme le TUNER : « presque mono » compte pour mono, et le retour de la stéréo ne coupe plus le son
-        for (int s = 0; s < n && same; ++s) same = std::abs (ch[0][s] - ch[1][s]) <= 1.0e-4f;
-        if (! same && monoRun) engine.followFirstChannel();
-        monoRun = same;
-        engine.process (ch, same ? 1 : numCh, n);
-        if (same) std::copy (ch[0], ch[0] + n, ch[1]);
-
-        const float mixT = f (mix) * 0.01f, driveT = f (drive) * 0.01f;
-        const int len = lat + 1;
-        // DRIVE en gain match automatique : on compare l'énergie de la voix décalée avant et après saturation (~80 ms) et on
-        // remet la saturée au même niveau (lissé ~30 ms) ; tourner DRIVE change le grain, pas le volume
-        const float aE = 1.0f - std::exp (-1.0f / (0.08f * (float) fs)), aG = 1.0f - std::exp (-1.0f / (0.03f * (float) fs));
-        for (int s = 0; s < n; ++s)
-        {
-            const float a = (float) s / (float) n;
-            const float m = lastMix + (mixT - lastMix) * a, d = lastDrive + (driveT - lastDrive) * a;
-            const float k = 1.0f + 11.0f * d * d;
-            const int rpos = (wpos + 1) % len;
-            float pre = 0.0f, post = 0.0f, wet[2] {};
-            for (int c = 0; c < numCh; ++c)
-            {
-                const float w = ch[c][s];
-                const float y = d > 0.0005f ? (1.0f - d) * w + d * std::tanh (k * w) : w;
-                pre += w * w; post += y * y; wet[c] = y;
-            }
-            ePre += aE * (pre - ePre); ePost += aE * (post - ePost);
-            const float target = d > 0.0005f ? juce::jlimit (0.05f, 2.0f, std::sqrt ((ePre + 1.0e-10f) / (ePost + 1.0e-10f))) : 1.0f;
-            match += aG * (target - match);
-            for (int c = 0; c < numCh; ++c)
-            {
-                auto& line = dry[(size_t) c];
-                line[(size_t) wpos] = tmp.getSample (c, s);
-                const float dl = line[(size_t) rpos];
-                ch[c][s] = dl + m * (wet[c] * match - dl);
-            }
-            wpos = rpos;
-        }
-        lastMix = mixT; lastDrive = driveT;
-    }
-    void resetEngine() noexcept override { engine.reset(); for (auto& d : dry) std::fill (d.begin(), d.end(), 0.0f); ePre = ePost = 0.0f; match = 1.0f; }
-
-    tune::TuneEngine engine;
-    std::array<std::vector<float>, 2> dry;
-    juce::AudioBuffer<float> tmp;
-    int lat = 0, wpos = 0;
-    bool monoRun = false;
-    float lastMix = 1.0f, lastDrive = 0.0f, ePre = 0.0f, ePost = 0.0f, match = 1.0f;   // gain match du DRIVE
-public:
-    std::atomic<float> *pitch = nullptr, *formant = nullptr, *fine = nullptr, *drive = nullptr, *robot = nullptr, *snap = nullptr, *mix = nullptr;
+    void prepareEngine (double, int, int) override {}
+    void updateEngine (bool, bool) noexcept override {}
+    void processEngine (float* const*, int, int) noexcept override {}
 };
 
 //------------------------------------------------------------------------------ DE-CLICK, DE-BREATH, DE-REVERB (cadence de l'hôte)
@@ -1161,11 +1009,11 @@ public:
             put (modules::creative, new CreativeFx (s, k));
             put (modules::preamp, new Preamp (s, k));
             put (modules::cl1b, new Cl1b (s, k));
-            put (modules::tuner, new Tuner (s, k));
+            put (modules::tuner, new Removed (s, modules::tuner, k));
             put (modules::declick, new DeClickM (s, k));
             put (modules::debreath, new DeBreathM (s, k));
             put (modules::dereverb, new DeReverbM (s, k));
-            put (modules::pitcher, new PitcherM (s, k));
+            put (modules::pitcher, new Removed (s, modules::pitcher, k));
             static_cast<CreativeFx*> (module (modules::creative, k))->setParts (module (modules::doubler, k), module (modules::chorus, k),
                                                                               module (modules::flanger, k), module (modules::phone, k));
         }

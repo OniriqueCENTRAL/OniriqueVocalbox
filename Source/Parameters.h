@@ -727,7 +727,7 @@ inline void addParams (std::vector<std::unique_ptr<juce::RangedAudioParameter>>&
     p.push_back (mkParam<AudioParameterChoice> (k, ParameterID { ids::tuneKey, 1 }, "Tuner Key",
         StringArray { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 0));
     p.push_back (mkParam<AudioParameterChoice> (k, ParameterID { ids::tuneScale, 1 }, "Tuner Scale",
-        // les gammes d'ONIRIQUE TUNER, dans le même ordre (DSP/tune/Scales.h)
+        // les gammes, dans le même ordre que les anciens projets
         StringArray { "Chromatic", "Major", "Minor", "Harmonic Minor", "Melodic Minor", "Dorian", "Phrygian", "Lydian", "Mixolydian",
                       "Locrian", "Major Pentatonic", "Minor Pentatonic", "Blues", "Whole Tone", "Diminished" }, 0));
     // RETUNE SPEED : de -3 à 400 ms. 0 = la note d'un coup (l'effet autotune franc) ; de -1 à -3, l'accroche anticipée

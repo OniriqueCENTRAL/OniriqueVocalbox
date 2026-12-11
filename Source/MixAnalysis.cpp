@@ -850,7 +850,6 @@ Hints parseHints (const juce::String& text)
     if (h.flanger > 0.0f) ask (modules::flanger);
     if (h.reverbExplicit && h.reverb > 0.0f) ask (modules::reverb);
     if (h.delay > 0.0f) ask (modules::delay);
-    if (h.tune > 0.0f) ask (modules::tuner);
     if (askedSat && h.sat > 0.0f) ask (modules::sat);
     if (askedPre && h.preamp > 0.0f) ask (modules::preamp);
     if (askedComp && ! h.noComp)
@@ -1093,72 +1092,9 @@ Plan buildPlan (const Profile& src, const Profile& tgtIn, const Hints& hIn)
                                     : thin ? u8 ("de la densité pour une voix un peu fine") : u8 ("de la chaleur")));
     }
 
-    /*  ---- 2b. TUNER, avant l'EQ et les compresseurs (on accorde la voix telle qu'elle a été chantée). Seulement :
-        - quand c'est demandé (« autotune », « robot »), ou que l'artiste demandé en a un dans son son (le cerveau : « tune ») ;
-        - sur une voix chantée qui chante à côté (plus de 18 cents d'écart moyen sur ses notes tenues) : une justesse discrète.
-        Jamais si « sans autotune ». La tonalité : celle des notes tenues de la prise si elle est sûre, sinon celle qu'une autre
-        VOCALBOX du projet a trouvée (le LEAD), sinon chromatique (toutes les notes : aucune fausse note possible).
-        Le réglage suit la quantité : 0,3 justesse naturelle (Retune lent, Humanize, Flex-Tune), 0,6..0,85 l'autotune moderne
-        (Retune 5 .. 15 ms), au-delà l'effet robot (Retune -3). */
+    // ---- 2b. la tonalité de la prise, partagée aux autres VOCALBOX du projet
     {
-        const float sungT = juce::jlimit (0.0f, 1.0f, (src.valid ? src.sung : 0.0f) + h.sung);
-        float a = h.tune;
-        const bool offPitch = src.valid && sungT >= 0.5f && src.pitchDevCents > 18.0f;
-        if (a == 0.0f && offPitch) a = 0.3f;
-        if (a > 0.0f)
-        {
-            Setting s { modules::tuner, 0, {} };
-            int key = -1;
-            juce::String keyWhy;
-            if (src.valid && src.keyRoot >= 0 && src.keyConfidence >= 0.35f)
-            {
-                key = src.keyRoot + (src.keyMinor ? 12 : 0);
-                keyWhy = u8 ("trouvée sur tes notes tenues");
-            }
-            else if (h.sharedKey >= 0)
-            {
-                key = h.sharedKey;
-                keyWhy = u8 ("celle du lead (une autre VOCALBOX du projet)");
-            }
-            static const char* names[12] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
-            if (key >= 0)
-            {
-                put (s, ids::tuneKey, (float) (key % 12));
-                put (s, ids::tuneScale, key >= 12 ? 2.0f : 1.0f);   // MINOR ou MAJOR (l'ordre des gammes d'ONIRIQUE TUNER)
-                plan.keyFound = key;
-                plan.keyConfidence = src.valid ? src.keyConfidence : 0.0f;
-            }
-            else put (s, ids::tuneScale, 0.0f);
-            // le registre : la hauteur moyenne des notes tenues
-            if (src.valid && src.noteMidi > 0.0f) put (s, ids::tuneVoice, src.noteMidi >= 64.0f ? 0.0f : src.noteMidi < 50.0f ? 2.0f : 1.0f);
-            juce::String how;
-            if (a >= 0.9f)
-            {
-                // l'effet robot : RETUNE au cran le plus franc (la note change dès le premier cycle), sans Humanize
-                put (s, ids::tuneRetune, -3.0f); put (s, ids::tuneHumanize, 0.0f);
-                how = u8 ("l'effet robot (Retune -3)");
-            }
-            else if (a >= 0.6f)
-            {
-                const float rt = std::round (15.0f - 25.0f * (a - 0.6f));   // 15 .. 8 ms
-                put (s, ids::tuneRetune, rt); put (s, ids::tuneHumanize, 15.0f);
-                how = u8 ("l'autotune moderne (Retune ") + juce::String (juce::roundToInt (rt)) + " ms)";
-            }
-            else
-            {
-                const float rt = std::round (60.0f - 60.0f * a);              // 0,3 : 42 ms ; 0,45 : 33 ms
-                put (s, ids::tuneRetune, rt); put (s, ids::tuneHumanize, 50.0f); put (s, ids::tuneFlex, a < 0.4f ? 30.0f : 15.0f);
-                how = u8 ("un autotune naturel (Retune ") + juce::String (juce::roundToInt (rt)) + u8 (" ms, Humanize, Flex-Tune : les inflexions restent)");
-            }
-            plan.modules.push_back (tag (s));
-            const juce::String keyText = key >= 0 ? juce::String (names[key % 12]) + (key >= 12 ? u8 (" mineur") : u8 (" majeur")) + " (" + keyWhy + ")"
-                                                  : u8 ("chromatique (tonalité pas assez sûre : toutes les notes)");
-            rep.add (u8 ("TUNER en ") + keyText + " : " + how
-                     + (h.tuneOf.isNotEmpty() ? u8 (", comme ") + h.tuneOf
-                        : offPitch && h.tune == 0.0f ? u8 (" ; ta voix s'écarte de ") + juce::String (juce::roundToInt (src.pitchDevCents)) + u8 (" cents en moyenne")
-                                                     : juce::String()));
-        }
-        else if (src.valid && src.keyRoot >= 0 && src.keyConfidence >= 0.35f)
+        if (src.valid && src.keyRoot >= 0 && src.keyConfidence >= 0.35f)
         {
             plan.keyFound = src.keyRoot + (src.keyMinor ? 12 : 0);   // partagée quand même (les BACKS pourront s'accorder dessus)
             plan.keyConfidence = src.keyConfidence;

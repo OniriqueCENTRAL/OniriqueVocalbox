@@ -126,12 +126,14 @@ inline const std::vector<juce::String>& paramIds (int type)
 inline int code (int type, int instance) noexcept { return type * kInstances + instance + 1; }
 inline int typeOf (int c) noexcept { return c > 0 ? (c - 1) / kInstances : -1; }
 inline int instanceOf (int c) noexcept { return c > 0 ? (c - 1) % kInstances : -1; }
-inline bool valid (int c) noexcept { return c > 0 && c <= numTypes * kInstances; }
+// TUNER et PITCHER retirés de VOCALBOX : leurs codes restent réservés, une ancienne chaîne qui les a se tasse sans eux
+inline bool removed (int type) noexcept { return type == tuner || type == pitcher; }
+inline bool valid (int c) noexcept { return c > 0 && c <= numTypes * kInstances && ! removed (typeOf (c)); }
 
 // les effets que CREATIVE FX regroupait : de nouveau des modules à part dans le + ; CREATIVE FX ne s'ajoute plus, mais une
 // chaîne qui l'a encore (pas la place de le séparer) le garde et l'entend comme avant
 inline bool inCreative (int type) noexcept { return type == doubler || type == chorus || type == flanger || type == phone; }
-inline bool inPicker (int type) noexcept { return type != creative; }
+inline bool inPicker (int type) noexcept { return type != creative && ! removed (type); }
 
 /*  OPTOBOX : une extension. Le module (le moteur d'ONIRIQUE OPTOBOX, l'ancien CL1B) n'agit que si ONIRIQUE OPTOBOX est
     activé sur cette machine dans ONIRIQUE CENTRAL (acheté, ou dans l'abonnement). Sinon il reste dans la chaîne, cadenassé,
